@@ -5,13 +5,14 @@ import subprocess
 import sys
 from pathlib import Path
 
-from .asm import assemble
+from .asm import assemble, assemble_project
 from .cpu import MSP430
 
 HELP_TEXT = """MSP430 Simulator (G2553)
 Kullanim:
   python3 run.py                        GUI'yi baslatir
   python3 run.py <dosya.asm>            Belirtilen assembly dosyasini acarak GUI'yi baslatir
+  python3 run.py <klasor>               Proje klasoru: tum .asm dosyalari birlikte (or. CCS projesi)
   python3 run.py --cli <dosya.asm>      Terminalde calistirir (GUI gerektirmez)
   python3 run.py --assemble <dosya.asm> Assembly kodunu derler ve sonucu gosterir
   python3 run.py --help                 Bu yardim mesajini gosterir
@@ -50,6 +51,12 @@ def find_tk_python():
     return None
 
 
+def _assemble_target(target):
+    if target.is_dir():
+        return assemble_project(target)
+    return assemble(target.read_text(encoding='utf-8', errors='replace'), target.parent)
+
+
 def run_cli(args=None):
     """
     CLI komutlarini isler.
@@ -79,10 +86,9 @@ def run_cli(args=None):
         if idx + 1 >= len(args):
             return 1, 'Hata: --assemble icin bir assembly dosyasi belirtilmelidir.'
         target = Path(args[idx + 1])
-        if not target.is_file():
+        if not target.exists():
             return 1, f'Hata: Dosya bulunamadi: {target}'
-        text = target.read_text(encoding='utf-8', errors='replace')
-        res = assemble(text)
+        res = _assemble_target(target)
         if res.errors:
             lines = [f'Hata: {len(res.errors)} hata bulundu:']
             for no, err in res.errors:
@@ -105,10 +111,9 @@ def run_cli(args=None):
         if idx + 1 >= len(args):
             return 1, 'Hata: --cli icin bir assembly dosyasi belirtilmelidir.'
         target = Path(args[idx + 1])
-        if not target.is_file():
+        if not target.exists():
             return 1, f'Hata: Dosya bulunamadi: {target}'
-        text = target.read_text(encoding='utf-8', errors='replace')
-        res = assemble(text)
+        res = _assemble_target(target)
         if res.errors:
             lines = [f'Assemble hatasi ({len(res.errors)} hata):']
             for no, err in res.errors:
@@ -133,7 +138,7 @@ def run_cli(args=None):
 
     # Diger argumanlar: dosya yolu kabul edilir ve GUI ile acilir
     first = args[0]
-    if Path(first).is_file():
+    if Path(first).is_file() or Path(first).is_dir():
         return -1, str(Path(first).resolve())
 
     return 1, f'Bilinmeyen secenek veya dosya bulunamadi: {first}\nYardim icin: --help'

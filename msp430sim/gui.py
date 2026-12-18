@@ -5,9 +5,10 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
-from .asm import assemble
+from .asm import assemble, project_entry
 from . import ref
 from .cpu import CPUOFF, GIE, MSP430, SYMBOLS
+from .instrument import Instrument
 
 EXAMPLES = Path(__file__).parent / 'examples'
 # Tick basina emulator icin en fazla bu kadar saniye: gercek zamana yetisemeyen (mesgul dongu) programlar
@@ -15,7 +16,10 @@ EXAMPLES = Path(__file__).parent / 'examples'
 TICK_BUDGET = 0.030
 REFRESH_HZ = 20          # calisirken ana pencere / 3D kart guncelleme hizi
 TICK_BUDGET_INTERACT = 0.008
-SPEEDS = {'1 kHz': 1e3, '10 kHz': 1e4, '100 kHz': 1e5, '1 MHz (gercek zaman)': 1e6, 'Max': None}
+REALTIME = 'Gercek zaman (MCLK)'
+SPEEDS = {REALTIME: 'mclk', '1 kHz': 1e3, '10 kHz': 1e4, '100 kHz': 1e5, '1 MHz': 1e6, 'Max': None}
+# Bu semboller tanimliysa program CENG 329 enstruman devresini kullaniyor: breadboard otomatik acilir
+INSTRUMENT_SYMBOLS = {'SR_SER', 'SR_SRCLK', 'SR_RCLK', 'BUZ_A', 'BUZ_B', 'FN_REC', 'FN_PLAY'}
 REGIONS = {'RAM 0200': 0x0200, 'Cevre birimleri 0000': 0x0000, 'Info flash 1000': 0x1000,
            'Flash C000': 0xC000, 'Vektorler FE00': 0xFE00, 'Stack (SP)': None}
 REGNAMES = ['PC', 'SP', 'SR', 'CG'] + [f'R{i}' for i in range(4, 16)]
@@ -44,6 +48,9 @@ class App(tk.Tk):
         self.rxq = collections.deque()
         self.mem_start = 0x0200
         self.path = None
+        self.base_dir = None                # .include klasoru (proje klasoru acildiysa o klasor)
+        self.instrument = None              # CENG 329 breadboard modeli (instrument.Instrument)
+        self.audio = None
         self.dirty = False
         self._loading = False
         self.carry = 0.0
@@ -64,7 +71,10 @@ class App(tk.Tk):
         self.help_win = None
         self.board3d = None
         self.bind('<F9>', lambda e: self.show_board3d())
-        if initial_file and Path(initial_file).is_file():
+        if initial_file and Path(initial_file).is_dir():
+            self.load_example('main.asm')
+            self.after(50, lambda: self.project_open(initial_file))
+        elif initial_file and Path(initial_file).is_file():
             p = Path(initial_file)
             self.path = str(p.resolve())
             self.set_text(p.read_text(encoding='utf-8', errors='replace'))
@@ -79,6 +89,7 @@ class App(tk.Tk):
         f = tk.Menu(mb, tearoff=0)
         f.add_command(label='Yeni', command=self.file_new)
         f.add_command(label='Ac...', command=self.file_open)
+        f.add_command(label='Proje klasoru ac...', command=self.project_open)
         f.add_command(label='Kaydet', command=self.file_save)
         f.add_command(label='Farkli kaydet...', command=lambda: self.file_save(True))
         f.add_separator()
@@ -87,6 +98,11 @@ class App(tk.Tk):
         ex = tk.Menu(mb, tearoff=0)
         for p in sorted(EXAMPLES.glob('*.asm')):
             ex.add_command(label=p.stem, command=lambda n=p.name: self.load_example(n))
+        projects = sorted(d for d in EXAMPLES.iterdir() if d.is_dir() and any(d.glob('*.asm')))
+        if projects:
+            ex.add_separator()
+        for d in projects:
+            ex.add_command(label=f'{d.name} (proje)', command=lambda d=d: self.project_open(d))
         mb.add_cascade(label='Ornekler', menu=ex)
         r = tk.Menu(mb, tearoff=0)
         for lbl, cmd, key in (('Assemble', self.do_assemble, 'F3'), ('Run', self.do_run, 'F5'),
@@ -96,6 +112,9 @@ class App(tk.Tk):
         mb.add_cascade(label='Calistir', menu=r)
         v = tk.Menu(mb, tearoff=0)
         v.add_command(label='3D kart (MSP-EXP430G2ET)', command=self.show_board3d, accelerator='F9')
+        self.inst_var = tk.BooleanVar(value=False)
+        v.add_checkbutton(label='Enstruman breadboard (CENG 329)', variable=self.inst_var,
+                          command=lambda: self.set_instrument(self.inst_var.get()))
         mb.add_cascade(label='Gorunum', menu=v)
         h = tk.Menu(mb, tearoff=0)
         h.add_command(label='Komut referansi', command=self.show_help, accelerator='F1')
@@ -216,7 +235,7 @@ class App(tk.Tk):
         ttk.Button(bar, text='3D Kart F9', command=self.show_board3d).pack(side='left', padx=(10, 2))
         ttk.Label(bar, text='  Hiz:').pack(side='left')
         self.speed = ttk.Combobox(bar, values=list(SPEEDS), state='readonly', width=20)
-        self.speed.set('1 MHz (gercek zaman)')
+        self.speed.set(REALTIME)
         self.speed.pack(side='left')
         self.status = tk.StringVar(value='Hazir')
         ttk.Label(self, textvariable=self.status, relief='sunken', anchor='w').pack(side='bottom', fill='x')
@@ -409,6 +428,7 @@ class App(tk.Tk):
         p = filedialog.askopenfilename(filetypes=[('Assembly', '*.asm *.s'), ('Tum dosyalar', '*')])
         if p:
             self.path = p
+            self.base_dir = None
             self.set_text(Path(p).read_text(encoding='utf-8', errors='replace'))
             self.status.set(f'Acildi: {p}')
 
@@ -420,10 +440,61 @@ class App(tk.Tk):
             self.dirty = False
             self.status.set(f'Kaydedildi: {self.path}')
 
+    def project_open(self, folder=None):
+        """CCS projesi gibi bir klasor: icindeki tum .asm dosyalari birlikte assemble edilir (main.asm once)."""
+        if not self._confirm_discard():
+            return
+        folder = folder or filedialog.askdirectory(title='Proje klasoru (.asm dosyalari)')
+        if not folder:
+            return
+        folder = Path(folder)
+        if not any(folder.glob('*.asm')):
+            messagebox.showwarning('Proje', f'{folder} icinde .asm dosyasi yok')
+            return
+        self.path, self.base_dir = None, str(folder)
+        self.set_text(project_entry(folder))
+        self.status.set(f'Proje: {folder.name}. Dosyalari kendi editorunuzde duzenleyin; F3 ile assemble edin.')
+        self.do_assemble()
+
+    # ---------------- CENG 329 enstruman ----------------
+    def set_instrument(self, on):
+        on = bool(on)
+        if on and self.instrument is None:
+            self.instrument = Instrument(self.cpu)
+            if self.audio is None:
+                from .audio import Audio
+                self.audio = Audio()
+                self.note(f'Enstruman: ses arka ucu = {self.audio.backend}')
+        elif not on and self.instrument is not None:
+            self.instrument.detach()
+            self.instrument = None
+            if self.audio:
+                self.audio.close()
+                self.audio = None
+        self.inst_var.set(on)
+        if self.board3d and self.board3d.alive():
+            self.board3d.set_instrument(on)
+
+    def _sound(self):
+        """Buzzer frekanslarini sese aktar (yalnizca calisirken; duraklatinca susar)."""
+        if self.audio:
+            inst = self.instrument
+            if self.running and inst is not None:
+                self.audio.set(inst.buzzer('A'), inst.buzzer('B'))
+            else:
+                self.audio.mute()
+
+    def destroy(self):
+        if self.audio:
+            self.audio.close()
+            self.audio = None
+        super().destroy()
+
     def load_example(self, name):
         if not self._confirm_discard():
             return
         self.path = None
+        self.base_dir = None
         self.set_text((EXAMPLES / name).read_text())
         self.status.set(f'Ornek yuklendi: {name}. F3 ile assemble edin.')
 
@@ -434,7 +505,8 @@ class App(tk.Tk):
 
     def do_assemble(self):
         self.running = False
-        res = self.result = assemble(self.editor.get('1.0', 'end-1c'))
+        base = self.base_dir or (str(Path(self.path).parent) if self.path else None)
+        res = self.result = assemble(self.editor.get('1.0', 'end-1c'), base)
         self.msgs.delete(0, 'end')
         self.editor.tag_remove('err', '1.0', 'end')
         self.editor.tag_remove('warn', '1.0', 'end')
@@ -466,6 +538,10 @@ class App(tk.Tk):
             if a not in self.rows:
                 self.breaks.discard(a)
         self.nb.select(1)
+        if INSTRUMENT_SYMBOLS <= res.symbols.keys() and self.instrument is None:
+            self.set_instrument(True)
+            self.note('CENG 329 enstruman devresi algilandi: breadboard 3D kartta (F9)')
+            self.show_board3d()
         nw = f' ({len(res.warnings)} uyari, Messages sekmesi)' if res.warnings else ''
         self.note(f'Assemble OK: {sum(len(d) for d in res.image.values())} bayt{nw}')
         self.status.set(f'Assemble OK{nw}. F5 = Run, F7 = Step')
@@ -546,6 +622,8 @@ class App(tk.Tk):
         self.last = now
         self.feed_rx()
         hz = SPEEDS[self.speed.get()]
+        if hz == 'mclk':
+            hz = self.cpu.clock_hz()
         why = 'budget'
         c0 = self.cpu.cycles
         budget = TICK_BUDGET_INTERACT if self.board3d and self.board3d.interacting() else TICK_BUDGET
@@ -569,6 +647,7 @@ class App(tk.Tk):
             self.sim_hz = rate if self.sim_hz is None else self.sim_hz * 0.9 + rate * 0.1
         if why in ('break', 'halt', 'dead', 'illegal', 'end'):
             self.running = False
+        self._sound()
         # macOS'ta pencerede her degisiklik tum pencereyi yeniden cizer (~12-15 ms): calisirken en fazla
         # REFRESH_HZ kez/sn guncelle; durunca hemen.
         t = time.perf_counter()
@@ -658,8 +737,9 @@ class App(tk.Tk):
         sr = r[2]
         self.flags.config(text=f'V={sr >> 8 & 1} N={sr >> 2 & 1} Z={sr >> 1 & 1} C={sr & 1}  '
                                f'GIE={bool(sr & GIE):d} CPUOFF={bool(sr & CPUOFF):d}')
+        mhz = cpu.clock_hz() / 1e6
         self.stats.config(text=f'Cycles: {cpu.cycles}\nKomut:  {cpu.icount}\n'
-                               f'Sure:   {cpu.cycles / 1000:.3f} ms @1 MHz')
+                               f'Sure:   {cpu.cycles / mhz / 1000:.3f} ms @{mhz:g} MHz')
         iid = self.rows.get(r[0]) if hasattr(self, 'rows') else None
         old = getattr(self, 'pc_iid', None)
         if old and old != iid:
@@ -686,6 +766,8 @@ class App(tk.Tk):
         self.log_seen = len(cpu.log)
         if self.board3d:
             self.board3d.update_state()
+        if not self.running:
+            self._sound()
 
 
 def main(initial_file=None):

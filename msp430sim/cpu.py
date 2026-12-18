@@ -5,6 +5,9 @@ ACLK_DIV = 83      # kalibrasyon: MCLK 1 MHz / VLO ~12 kHz
 UART_BITS = 10     # kalibrasyon: karakter basina bit
 
 RESET_VEC = 0xFFFE
+# Info flash TLV kalibrasyon adresleri (CALDCO_xMHZ; CALBC1 bir sonraki bayt) -> (BCSCTL1, DCOCTL) degerleri
+CAL = {0x10FE: (0x86, 0x90), 0x10FC: (0x8D, 0x8E), 0x10FA: (0x8E, 0x91), 0x10F8: (0x8F, 0x95)}
+CAL_HZ = {0x10FE: 1e6, 0x10FC: 8e6, 0x10FA: 12e6, 0x10F8: 16e6}
 VECTORS = dict(PORT1=0xFFE4, PORT2=0xFFE6, ADC10=0xFFEA, USCIAB0TX=0xFFEC, USCIAB0RX=0xFFEE,
                TIMER0_A1=0xFFF0, TIMER0_A0=0xFFF2, WDT=0xFFF4, COMPARATORA=0xFFF6,
                TIMER1_A1=0xFFF8, TIMER1_A0=0xFFFA, NMI=0xFFFC, RESET=0xFFFE)
@@ -46,7 +49,8 @@ def _symbols():
              # ADC10 / Timer1 / USCI_B sembolleri (derleme uyumlulugu; cevre birimi simule edilmez)
              ADC10CTL0=0x1B0, ADC10CTL1=0x1B2, ADC10MEM=0x1B4, ADC10AE0=0x4A,
              ADC10SC=1, ENC=2, ADC10ON=0x10, INCH_10=0xA000,
-             TA1CTL=0x180, TA1CCTL0=0x182, TA1CCR0=0x192, TA1R=0x190, TA1IV=0x11E,
+             TA1CTL=0x180, TA1CCTL0=0x182, TA1CCTL1=0x184, TA1CCTL2=0x186, TA1R=0x190,
+             TA1CCR0=0x192, TA1CCR1=0x194, TA1CCR2=0x196, TA1IV=0x11E,
              UCB0CTL0=0x68, UCB0CTL1=0x69, UCB0BR0=0x6A, UCB0BR1=0x6B,
              UCB0RXBUF=0x6E, UCB0TXBUF=0x6F,
              # Flash denetleyici
@@ -65,6 +69,7 @@ def _symbols():
              TAIV_TACCR1=2, TAIV_TACCR2=4, TAIV_TAIFG=10,
              GIE=8, CPUOFF=0x10, OSCOFF=0x20, SCG0=0x40, SCG1=0x80,
              LPM0_bits=0x10, LPM1_bits=0x50, LPM2_bits=0x90, LPM3_bits=0xD0, LPM4_bits=0xF0,
+             LPM0=0x10, LPM1=0x50, LPM2=0x90, LPM3=0xD0, LPM4=0xF0,
              __STACK_END=0x0400)
     for i in range(4):
         s[f'TASSEL_{i}'] = i << 8
@@ -173,6 +178,7 @@ class Port(Periph):
         self.vec, self.ext0, self.ext = vec, ext, ext
         self.drv = ext             # disaridan surulen pinler; digerleri yuzer (PxREN ile pull-up/down)
         self.rg = [0] * 8          # in(kullanilmaz) out dir ifg ies ie sel ren
+        self.listeners = []        # f(port): PxOUT/PxDIR/PxSEL yazildiginda (dis devreler, or. 74HC595)
         mem.reg8(base, lambda: self.pins(), lambda v: None)
         for i in range(1, 8):
             mem.reg8(base + i, lambda i=i: self.rg[i], lambda v, i=i: self._w(i, v))
@@ -187,6 +193,9 @@ class Port(Periph):
         self.rg[i] = v
         if i in (1, 2, 7):
             self._upd()
+        if i in (1, 2, 6):
+            for f in self.listeners:
+                f(self)
 
     def _upd(self):
         new = self.pins()
@@ -210,14 +219,31 @@ class Port(Periph):
 
 
 class TimerA(Periph):
-    def __init__(self, mem):
-        mem.reg16(0x160, lambda: self.ctl, self._w_ctl)
-        mem.reg16(0x170, lambda: self.tar, lambda v: setattr(self, 'tar', v))
+    """Timer0_A3 (base 0x160) veya Timer1_A3 (base 0x180). Cikis birimi: output() ile pin dalga bicimi."""
+
+    def __init__(self, mem, base=0x160, iv=0x12E, vec0=0xFFF2, vec1=0xFFF0):
+        self.vec0, self.vec1 = vec0, vec1
+        mem.reg16(base, lambda: self.ctl, self._w_ctl)
+        mem.reg16(base + 0x10, lambda: self.tar, lambda v: setattr(self, 'tar', v))
         for i in range(3):
-            mem.reg16(0x162 + 2 * i, lambda i=i: self.cctl[i], lambda v, i=i: self.cctl.__setitem__(i, v))
-            mem.reg16(0x172 + 2 * i, lambda i=i: self.ccr[i], lambda v, i=i: self.ccr.__setitem__(i, v))
-        mem.reg16(0x12E, lambda: self._taiv(True), lambda v: self._taiv(True), lambda: self._taiv(False))
+            mem.reg16(base + 2 + 2 * i, lambda i=i: self.cctl[i], lambda v, i=i: self.cctl.__setitem__(i, v))
+            mem.reg16(base + 0x12 + 2 * i, lambda i=i: self.ccr[i], lambda v, i=i: self.ccr.__setitem__(i, v))
+        mem.reg16(iv, lambda: self._taiv(True), lambda v: self._taiv(True), lambda: self._taiv(False))
         self.reset()
+
+    def output(self, ch):
+        """TAx.ch cikis pini: (periyot_cycle, doluluk 0..1) periyodik dalga varsa, yoksa None.
+        Up modunda toggle (OUTMOD_4): f = f_clk / (2 (CCR0+1)); reset/set ve set/reset: f = f_clk / (CCR0+1)."""
+        per = self._per()
+        if not per or (self.ctl >> 4) & 3 != 1:
+            return None
+        mod, c0 = (self.cctl[ch] >> 5) & 7, self.ccr[0] + 1
+        if mod == 4:
+            return 2 * c0 * per, 0.5
+        if mod in (3, 7) and ch and 0 < self.ccr[ch] < c0:
+            d = self.ccr[ch] / c0
+            return c0 * per, (1 - d) if mod == 3 else d
+        return None
 
     def reset(self):
         self.ctl, self.cctl, self.ccr, self.tar, self.acc, self.d = 0, [0] * 3, [0] * 3, 0, 0, 1
@@ -242,13 +268,13 @@ class TimerA(Periph):
     def pending(self):
         out = []
         if self.cctl[0] & 0x11 == 0x11:
-            out.append(0xFFF2)
+            out.append(self.vec0)
         if self.cctl[1] & 0x11 == 0x11 or self.cctl[2] & 0x11 == 0x11 or self.ctl & 3 == 3:
-            out.append(0xFFF0)
+            out.append(self.vec1)
         return out
 
     def ack(self, vec):
-        if vec == 0xFFF2:
+        if vec == self.vec0:
             self.cctl[0] &= ~1
 
     def _per(self):
@@ -426,11 +452,12 @@ class MSP430:
         m = self.mem
         self.p1 = Port(m, 0x20, 0xFFE4, ext=0x08)   # P1.3: LaunchPad S1 butonu (G2ET), harici 47k pull-up
         self.p2 = Port(m, 0x28, 0xFFE6)
-        self.ta = TimerA(m)
+        self.ta = TimerA(m)                                          # Timer0_A3
+        self.ta1 = TimerA(m, 0x180, 0x11E, 0xFFFA, 0xFFF8)          # Timer1_A3
         self.wdt = WDT(m, self)
         self.uart = UART(m)
         self.plain = Plain(m)
-        self.periphs = [self.p1, self.p2, self.ta, self.wdt, self.uart, self.plain]
+        self.periphs = [self.p1, self.p2, self.ta, self.ta1, self.wdt, self.uart, self.plain]
         self.image = {}
         self.r = [0] * 16
         self.cycles = self.icount = 0
@@ -447,7 +474,8 @@ class MSP430:
         b = self.mem.b
         b[:] = bytes(0x10000)
         b[0x1000:0x1100] = b'\xFF' * 0x100
-        b[0x10FE], b[0x10FF] = 0x90, 0x86          # tipik 1 MHz kalibrasyon degerleri
+        for adr, (bc, dco) in CAL.items():          # tipik fabrika kalibrasyon degerleri (TLV, 0x10F8-0x10FF)
+            b[adr + 1], b[adr] = bc, dco
         b[0xC000:] = b'\xFF' * 0x4000
         for a, d in self.image.items():
             b[a:a + len(d)] = d
@@ -464,13 +492,22 @@ class MSP430:
             p.reset()
         self.r[0] = self.mem.rw(RESET_VEC) & 0xFFFE
 
+    def clock_hz(self):
+        """MCLK frekansi: BCSCTL1/DCOCTL bir fabrika kalibrasyonuna (CALBC1_xMHZ/CALDCO_xMHZ) esitse o frekans,
+        degilse 1 MHz. Cycle sayimi degismez; GUI gercek zaman hizi, sure ve buzzer frekansi bununla hesaplanir."""
+        b, v = self.mem.b, self.plain.v
+        for adr, hz in CAL_HZ.items():
+            if v[0x57] == b[adr + 1] and v[0x56] == b[adr]:
+                return hz
+        return 1e6
+
     def peek(self, a):
         return self.mem.rb(a & 0xFFFF, peek=True)
 
     # --- zaman ---
     def tick(self, n):
         self.cycles += n
-        for p in (self.ta, self.wdt, self.uart):
+        for p in (self.ta, self.ta1, self.wdt, self.uart):
             p.tick(n)
 
     # --- operand erisimi: (tur, deger) tur 0=sabit 1=register 2=bellek ---

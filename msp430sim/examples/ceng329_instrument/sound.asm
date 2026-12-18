@@ -1,0 +1,157 @@
+;===============================================================================
+; sound.asm - two passive buzzers
+; CENG 329 Eight-key musical instrument (MSP430G2553, pure assembly)
+;
+;   Buzzer A: Timer1_A, output TA1.1 on P2.1 - the note (C4..C5)
+;   Buzzer B: Timer0_A, output TA0.1 on P2.6 - the same note one octave up
+;             (C5..C6), or a sound effect while a beep sequence runs
+;
+;   Each timer runs in up mode from SMCLK (8 MHz); CCR1 toggles the pin once
+;   per period, so  f = 8 MHz / (2 * (CCR0 + 1)).  Values: tools/tone_table.py
+;===============================================================================
+            .cdecls C,LIST,"msp430.h"
+            .include "defs.inc"
+
+            .bss    bp_ptr, 2, 2            ; next step of the beep sequence
+                                            ; (0 = no sequence: B follows note)
+            .bss    bp_left, 2, 2           ; ticks left in the current step
+            .bss    snd_note, 1             ; note on buzzer A or CODE_NONE
+
+            .text
+
+;-------------------------------------------------------------------------------
+; snd_init: both timers stopped, both buzzer pins low
+;-------------------------------------------------------------------------------
+snd_init    call    #a_off
+            call    #b_off
+            clr.w   &TA1CCR1
+            clr.w   &TA0CCR1
+            clr.w   &bp_ptr
+            mov.b   #CODE_NONE,&snd_note
+            ret
+
+;-------------------------------------------------------------------------------
+; note_on: R12 = note 0..7. Buzzer A plays it, buzzer B plays it one octave
+; up unless a beep sequence owns buzzer B. Keeps R12; changes R13, R14.
+;-------------------------------------------------------------------------------
+note_on     mov.b   R12,&snd_note
+            mov.w   R12,R14
+            rla.w   R14                     ; word index
+            mov.w   toneA(R14),R13
+            call    #a_on
+            tst.w   &bp_ptr
+            jnz     no_ret
+            mov.w   toneB(R14),R13
+            call    #b_on
+no_ret      ret
+
+;-------------------------------------------------------------------------------
+; note_off: silence buzzer A, and buzzer B unless a beep is running
+;-------------------------------------------------------------------------------
+note_off    mov.b   #CODE_NONE,&snd_note
+            call    #a_off
+            tst.w   &bp_ptr
+            jnz     nf_ret
+            call    #b_off
+nf_ret      ret
+
+;-------------------------------------------------------------------------------
+; Low-level timer control. R13 = CCR0 value for a_on / b_on.
+; The timer is stopped and cleared before CCR0 changes, so a lower new CCR0
+; can never let TAR run past it (that would give a 8 ms glitch).
+; OUTMOD_0 with OUT = 0 drives the pin low: the transistor is off.
+;-------------------------------------------------------------------------------
+a_on        mov.w   #TASSEL_2|TACLR,&TA1CTL
+            mov.w   R13,&TA1CCR0
+            mov.w   #OUTMOD_4,&TA1CCTL1
+            mov.w   #TASSEL_2|MC_1,&TA1CTL
+            ret
+a_off       mov.w   #TASSEL_2|TACLR,&TA1CTL
+            mov.w   #OUTMOD_0,&TA1CCTL1
+            ret
+b_on        mov.w   #TASSEL_2|TACLR,&TA0CTL
+            mov.w   R13,&TA0CCR0
+            mov.w   #OUTMOD_4,&TA0CCTL1
+            mov.w   #TASSEL_2|MC_1,&TA0CTL
+            ret
+b_off       mov.w   #TASSEL_2|TACLR,&TA0CTL
+            mov.w   #OUTMOD_0,&TA0CCTL1
+            ret
+
+;-------------------------------------------------------------------------------
+; Beep sequencer (buzzer B). A sequence is a list of (CCR0, ticks) pairs;
+; CCR0 = 0 is silence, ticks = 0 ends the list. It never blocks: beep_tick
+; advances it once per tick. When it ends, buzzer B returns to the note.
+;-------------------------------------------------------------------------------
+; beep_start: R12 = address of a sequence
+beep_start  mov.w   R12,&bp_ptr
+            mov.w   #1,&bp_left             ; load the first step now
+
+beep_tick   tst.w   &bp_ptr
+            jz      bt_ret
+            dec.w   &bp_left
+            jnz     bt_ret
+            mov.w   &bp_ptr,R15
+            mov.w   @R15+,R13               ; CCR0 of the next step
+            mov.w   @R15+,R14               ; its length
+            tst.w   R14
+            jz      bt_end
+            mov.w   R15,&bp_ptr
+            mov.w   R14,&bp_left
+            tst.w   R13
+            jz      bt_rest
+            br      #b_on
+bt_rest     br      #b_off
+
+bt_end      clr.w   &bp_ptr                 ; sequence over
+            cmp.b   #CODE_NONE,&snd_note
+            jeq     bt_off
+            mov.b   &snd_note,R14           ; give buzzer B back to the note
+            rla.w   R14
+            mov.w   toneB(R14),R13
+            br      #b_on
+bt_off      br      #b_off
+bt_ret      ret
+
+;-------------------------------------------------------------------------------
+; Note tables: CCR0 = 8e6 / (2 f) - 1   (generated by tools/tone_table.py)
+;-------------------------------------------------------------------------------
+toneA       .word   15288                   ; C4  261.63 Hz   KEY1 Do
+            .word   13620                   ; D4  293.66 Hz   KEY2 Re
+            .word   12134                   ; E4  329.63 Hz   KEY3 Mi
+            .word   11453                   ; F4  349.23 Hz   KEY4 Fa
+            .word   10203                   ; G4  392.00 Hz   KEY5 Sol
+            .word    9090                   ; A4  440.00 Hz   KEY6 La
+            .word    8098                   ; B4  493.88 Hz   KEY7 Si
+            .word    7644                   ; C5  523.25 Hz   KEY8 Do'
+
+toneB       .word    7644                   ; C5  523.25 Hz
+            .word    6809                   ; D5  587.33 Hz
+            .word    6066                   ; E5  659.26 Hz
+            .word    5726                   ; F5  698.46 Hz
+            .word    5101                   ; G5  783.99 Hz
+            .word    4544                   ; A5  880.00 Hz
+            .word    4049                   ; B5  987.77 Hz
+            .word    3821                   ; C6 1046.50 Hz
+
+;-------------------------------------------------------------------------------
+; Sound effects on buzzer B: pairs of (CCR0, ticks), end = (0, 0)
+; These frequencies (200 Hz - 3 kHz) lie outside the C4..C6 scale, so they
+; are never confused with notes, and they are never recorded.
+;-------------------------------------------------------------------------------
+F_3K        .set    1332                    ; 3.0 kHz
+F_2K        .set    1999                    ; 2.0 kHz
+F_1K        .set    3999                    ; 1.0 kHz
+F_400       .set    9999                    ; 400 Hz
+F_200       .set    19999                   ; 200 Hz
+
+SEQ_REC_ON  .word   F_2K, 59, 0, 39, F_3K, 59, 0, 0     ; rising: recording
+SEQ_REC_OFF .word   F_3K, 59, 0, 39, F_2K, 59, 0, 0     ; falling: stopped
+SEQ_PLAY_ON .word   F_2K, 78, 0, 293, 0, 0              ; beep + 0.3 s pause
+SEQ_FREE    .word   F_1K, 78, 0, 0                      ; back in Free Play
+SEQ_EMPTY   .word   F_400, 146, 0, 98, F_400, 146, 0, 0 ; nothing recorded
+SEQ_FULL    .word   F_3K, 78, 0, 59, F_3K, 78, 0, 59, F_3K, 78, 0, 0
+SEQ_READY   .word   F_1K, 98, 0, 391, F_1K, 98, 0, 391, F_2K, 293, 0, 293, 0, 0
+SEQ_MISS    .word   F_200, 293, 0, 0                    ; low buzz
+SEQ_POINT   .word   F_2K, 78, 0, 0                      ; one per point
+            .end

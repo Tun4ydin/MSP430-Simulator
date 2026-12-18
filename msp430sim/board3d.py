@@ -11,6 +11,7 @@ import math
 import time
 
 from . import board_g2et as B
+from . import instrument as I
 
 # ---------------------------------------------------------------- renkler
 BG = '#23272e'
@@ -85,6 +86,25 @@ LEDS = {'D1': ('green', ('P1', 0), 'J6'), 'D2': ('red', ('P1', 6), 'J7'),
         'D102': ('yellow', None, 'eZ-FET LDO')}
 
 
+# CENG 329 enstruman breadboard'u (Scene(instrument=True)): kartin sagina, masaya konur
+INST_LEDS = {f'L{i + 1}': ('red', None, f'LED{i + 1} ({I.KEYS[i][1]}), 74HC595 Q{i}') for i in range(8)}
+INST_LEDS['LS'] = ('yellow', None, 'durum LED\'i (P2.7)')
+INST_KEYS = [k[0] for k in I.KEYS] + [k[0] for k in I.FN_KEYS]
+KEY_CAP = {ref: I.WIRES[f'KEY{i + 1}'][1] for i, ref in enumerate(INST_KEYS[:8])}
+KEY_CAP.update(REC='#c62828', PLAY='#2e7d32')
+KEYBOARD = dict(zip('asdfghjk', INST_KEYS[:8]), r='REC', p='PLAY')
+TABLE_Z = -B.T - 10.0                    # masa: kartin lastik ayaklarinin alti
+BB_X0, BB_X1, BB_Y0, BB_Y1 = 68.0, 200.0, 3.0, 77.0
+BB_TOP = TABLE_Z + 8.5                   # breadboard ust yuzeyi
+KEY_X = [80.0 + 13.0 * i for i in range(8)]
+KEY_Y, LED_Y, RES_Y = 15.0, 29.0, 38.0
+FN_POS = {'REC': (188.0, 15.0), 'PLAY': (188.0, 31.0)}
+IC_POS, STAT_POS = (110.0, 58.0), (136.0, 58.0)
+BUZ_POS = {'A': (160.0, 64.0), 'B': (184.0, 64.0)}
+Q_POS = {'A': (160.0, 49.0), 'B': (184.0, 49.0)}
+BUZ_GLOW = '#ff9100'
+
+
 def sig_name(s):
     return f'{s[0]}.{s[1]}' if isinstance(s, tuple) else s
 
@@ -124,10 +144,11 @@ class Box:
 
 
 class Group:
-    __slots__ = ('name', 'side', 'boxes', 'lo', 'hi', 'label')
+    __slots__ = ('name', 'side', 'boxes', 'lo', 'hi', 'label', 'free', 'base')
 
     def __init__(self, name, side):
         self.name, self.side, self.boxes = name, side, []
+        self.free = self.base = False   # free: kartin disinda (breadboard); kartla derinlige gore siralanir
         self.lo, self.hi = [1e9] * 3, [-1e9] * 3
         self.label = None
 
@@ -135,7 +156,8 @@ class Group:
 class Scene:
     """Kartin tum 3D geometrisi. Koordinatlar mm; z=0 kartin ust yuzeyi, z=-T alt yuzey."""
 
-    def __init__(self):
+    def __init__(self, instrument=False):
+        self.instrument = instrument
         self.V = []                     # [(x, y, z)]
         self.groups = []
         self.decals = {'T': [], 'B': []}   # (kind, level, idx, color, width, role); idx -> VD[level]
@@ -144,6 +166,10 @@ class Scene:
         self.board_top = self.board_bot = None
         self.T = B.T
         self._build()
+        self.extent = (0.0, B.W, 0.0, B.H)
+        if instrument:
+            self._build_instrument()
+            self.extent = (0.0, BB_X1, 0.0, B.H)
 
     # --- ilkel yapicilar ---
     def _vert(self, x, y, z):
@@ -444,17 +470,145 @@ class Scene:
             self.decal('B', 'line', flat, SILK, width=w)
 
 
+    # --- CENG 329 enstruman breadboard'u ---
+    def _free(self, name):
+        g = self.group(name, 'T')
+        g.free = True
+        return g
+
+    def _build_instrument(self):
+        z = BB_TOP
+        g = self._free('BB')
+        g.base = True
+        cx, cy, w, h = (BB_X0 + BB_X1) / 2, (BB_Y0 + BB_Y1) / 2, BB_X1 - BB_X0, BB_Y1 - BB_Y0
+        self.box(g, cx, cy, 0, 0, 0, w, h, TABLE_Z, z, '#efece2')
+        self.box(g, cx, 44.0, 0, 0, 0, w - 4, 2.4, z - 0.6, z + 0.01, '#cfcabb', order=1)
+        for y, col in ((6.0, '#d32f2f'), (8.5, '#1565c0'), (71.5, '#1565c0'), (74.0, '#d32f2f')):
+            self.box(g, cx, y, 0, 0, 0, w - 6, 0.45, z, z + 0.02, col, order=1)
+        g.label = ((cx, 68.5, z + 0.03), (cx + 1, 68.5, z + 0.03), 'CENG 329  sekiz tuslu enstruman', 2.6)
+        for i, (ref, name, _) in enumerate(I.KEYS):
+            self._tact(ref, KEY_X[i], KEY_Y, name)
+            self._led5(f'L{i + 1}', KEY_X[i], LED_Y)
+            self._resistor(f'R{i + 1}', KEY_X[i], RES_Y, ('#ff6f00', '#ff6f00', '#6d4c41'))   # 330 ohm
+        for ref, (x, y) in FN_POS.items():
+            self._tact(ref, x, y, ref)
+        self._dip16(*IC_POS)
+        self._led5('LS', *STAT_POS, label='MOD')
+        self._resistor('R9', STAT_POS[0] + 7, STAT_POS[1], ('#ff6f00', '#ff6f00', '#6d4c41'))
+        for wch, (x, y) in BUZ_POS.items():
+            self._buzzer(wch, x, y)
+            qx, qy = Q_POS[wch]
+            self._to92(f'Q{1 if wch == "A" else 2}', qx, qy)
+            self._resistor(f'R{10 if wch == "A" else 11}', qx - 7, qy, ('#6d4c41', '#212121', '#d32f2f'))  # 1k
+        self._wires()
+
+    def _tact(self, ref, x, y, label):
+        """12 mm tact switch; kapak rengi basilinca koyulasir (rol 'key')."""
+        z, t = BB_TOP, 'h:' + ref
+        g = self._free(ref)
+        self.box(g, x, y, 0, 0, 0, 12.0, 12.0, z, z + 3.4, '#2b2b2b', tag=t)
+        self.box(g, x, y, 0, 0, 0, 12.0, 12.0, z + 3.4, z + 3.6, '#9ea3a8', order=1, tag=t)
+        self.prism(g, x, y, 3.7, z + 3.6, z + 6.4, 14, KEY_CAP[ref], role=('key', ref), order=2, tag=t)
+        g.label = ((x, y - 8.6, z + 0.03), (x + 1, y - 8.6, z + 0.03), label, 2.4)
+
+    def _led5(self, ref, x, y, label=None):
+        z, t = BB_TOP, 'h:' + ref
+        g = self._free(ref)
+        self.prism(g, x, y, 2.9, z + 0.5, z + 1.5, 14, '#dddddd', role=('lens', ref), tag=t)
+        self.prism(g, x, y, 2.5, z + 1.5, z + 7.0, 14, '#dddddd', role=('lens', ref), order=1, tag=t)
+        self.prism(g, x, y, 1.7, z + 7.0, z + 8.2, 10, '#dddddd', role=('lens', ref), order=2, tag=t)
+        if label:
+            g.label = ((x, y - 6.0, z + 0.03), (x + 1, y - 6.0, z + 0.03), label, 2.0)
+
+    def _resistor(self, ref, x, y, bands):
+        z = BB_TOP
+        g = self._free(ref)
+        self.box(g, x, y, 90, 0, 0, 6.3, 2.3, z + 0.4, z + 2.7, '#d8c49a', tag='h:' + ref)
+        for k, col in enumerate(bands):
+            self.box(g, x, y, 90, -1.8 + 1.1 * k, 0, 0.55, 2.4, z + 0.35, z + 2.75, col, order=1, tag='h:' + ref)
+        for ly in (-4.2, 4.2):
+            self.box(g, x, y, 90, ly, 0, 2.2, 0.5, z, z + 1.0, TIN, order=-1)
+
+    def _dip16(self, x, y):
+        z = BB_TOP
+        g = self._free('U2')
+        self.box(g, x, y, 0, 0, 0, 20.3, 6.4, z + 0.6, z + 3.9, '#1c1c1e', tag='h:U2')
+        for j in range(8):
+            for side in (-1, 1):
+                self.box(g, x, y, 0, (j - 3.5) * 2.54, side * 3.7, 0.5, 1.4, z, z + 2.8, TIN, order=-1)
+        self.prism(g, x - 10.0, y, 1.0, z + 3.9, z + 3.92, 10, '#0c0c0c', order=1)
+        g.label = ((x, y, z + 3.95), (x + 1, y, z + 3.95), '74HC595', 1.7)
+
+    def _buzzer(self, wch, x, y):
+        z, t = BB_TOP, 'h:BZ' + wch
+        g = self._free('BZ' + wch)
+        self.prism(g, x, y, 6.0, z, z + 9.5, 22, '#1d1d1f', tag=t)
+        self.prism(g, x, y, 5.6, z + 9.5, z + 9.6, 22, '#2a2a2d', role=('buzz', wch), order=1, tag=t)
+        self.prism(g, x, y, 1.3, z + 9.6, z + 9.65, 10, '#050505', order=2, tag=t)
+        g.label = ((x, y - 9.0, z + 0.03), (x + 1, y - 9.0, z + 0.03), f'buzzer {wch}', 2.2)
+
+    def _to92(self, ref, x, y):
+        z = BB_TOP
+        g = self._free(ref)
+        self.box(g, x, y, 0, 0, 0, 4.6, 3.6, z + 2.5, z + 7.0, '#1b1b1b', tag='h:' + ref)
+        for lx in (-1.27, 0, 1.27):
+            self.box(g, x, y, 0, lx, 0, 0.45, 0.45, z, z + 2.5, TIN, order=-1)
+        g.label = ((x, y - 4.5, z + 0.03), (x + 1, y - 4.5, z + 0.03), ref, 1.8)
+
+    def header_pins(self):
+        """{('J1', 2): (x, y)} LaunchPad header pin konumlari (_stack_header ile ayni siralama)."""
+        P = {p[0]: p for p in B.PARTS}
+        out = {}
+        for ref, mp, rev in (('J1', J1_MAP, False), ('J2', J2_MAP, True)):
+            items = sorted(mp.items(), reverse=rev)
+            n = len(items)
+            for k, (num, _) in enumerate(items):
+                out[(ref, num)] = (P[ref][2], P[ref][3] + ((n - 1) / 2 - k) * 2.54)
+        return out
+
+    def _wires(self):
+        """Dupont jumper kablolari: header pininden yukari, havadan breadboard'a, asagi."""
+        ix, iy = IC_POS
+        targets = {f'KEY{i + 1}': (KEY_X[i] - 4.5, KEY_Y + 9.0) for i in range(8)}
+        targets.update(SER=(ix - 3.5 * 2.54, iy - 6.5), SRCLK=(ix - 2.5 * 2.54, iy - 6.5),
+                       RCLK=(ix - 1.5 * 2.54, iy - 6.5), STAT=(STAT_POS[0] - 4.0, STAT_POS[1] - 6.0),
+                       BUZ_A=(Q_POS['A'][0] - 11.0, Q_POS['A'][1]), BUZ_B=(Q_POS['B'][0] - 11.0, Q_POS['B'][1]),
+                       REC=(FN_POS['REC'][0] + 8.0, FN_POS['REC'][1] + 6.0),
+                       PLAY=(FN_POS['PLAY'][0] + 8.0, FN_POS['PLAY'][1] + 6.0),
+                       **{'3V3': (BB_X0 + 4.0, 74.0), 'GND': (BB_X0 + 7.0, 71.5)})
+        pins = self.header_pins()
+        th = 0.8
+        for i, (sig, (pin, col)) in enumerate(I.WIRES.items()):
+            (px, py), (tx, ty) = pins[pin], targets[sig]
+            hw = 13.0 + 0.9 * i
+            g = self._free('W:' + sig)
+            tag = 'h:W:' + sig
+            self.box(g, px, py, 0, 0, 0, th, th, 6.0, hw, col, tag=tag)
+            L = math.hypot(tx - px, ty - py)
+            ang = math.degrees(math.atan2(ty - py, tx - px))
+            self.box(g, (px + tx) / 2, (py + ty) / 2, ang, 0, 0, L + th, th, hw - th, hw, col, tag=tag)
+            self.box(g, tx, ty, 0, 0, 0, th, th, BB_TOP, hw, col, tag=tag)
+            self.box(g, tx, ty, 0, 0, 0, 2.0, 2.0, BB_TOP, BB_TOP + 1.2, '#202020', order=1, tag=tag)
+
+
 # ---------------------------------------------------------------- kamera
 class Camera:
     def __init__(self):
+        self.home = (B.W / 2, B.H / 2, 1.0)     # (hedef x, y, uzaklik carpani); enstrumanla genisler
         self.target = [B.W / 2, B.H / 2, 0.0]
         self.yaw, self.pitch, self.dist, self.fov = -22.0, 48.0, 175.0, 34.0
         self.w, self.h = 900, 700
 
+    def fit(self, extent):
+        x0, x1, y0, y1 = extent
+        self.home = ((x0 + x1) / 2, (y0 + y1) / 2, max(1.0, (x1 - x0) / B.W * 0.6))
+
     def preset(self, name):
-        self.target = [B.W / 2, B.H / 2, 0.0]
+        hx, hy, k = self.home
+        self.target = [hx, hy, 0.0]
         self.yaw, self.pitch, self.dist = {'3d': (-22.0, 48.0, 175.0), 'top': (0.0, 89.9, 155.0),
                                            'bottom': (0.0, -89.9, 155.0), 'front': (0.0, 12.0, 165.0)}[name]
+        self.dist *= k
 
     def basis(self):
         yw, pt = math.radians(self.yaw), math.radians(self.pitch)
@@ -498,8 +652,10 @@ class Board3D:
         import tkinter as tk
         from tkinter import ttk
         self.app = app
-        self.scene = Scene()
+        self.scene = Scene(instrument=getattr(app, 'instrument', None) is not None)
         self.cam = Camera()
+        self.cam.fit(self.scene.extent)
+        self.cam.preset('3d')
         self.win = w = tk.Toplevel(app)
         w.title('MSP-EXP430G2ET 3D')
         w.geometry('960x760')
@@ -520,10 +676,10 @@ class Board3D:
             x += 80
         self.cv = tk.Canvas(w, bg=BG, highlightthickness=0)
         self.cv.pack(fill='both', expand=True)
-        self.info = tk.StringVar(value='Sol tik + surukle: dondur   Sag tik / Shift + surukle: kaydir   '
-                                       'Tekerlek: yakinlas   S1 (P1.3) ve S2 (RESET) tiklanabilir')
+        self.info = tk.StringVar(value=self._help_text())
         ttk.Label(w, textvariable=self.info, anchor='w', relief='sunken').pack(fill='x', side='bottom')
         self.pressed = {'S1': False, 'S2': False}
+        self._key_up_jobs = {}
         self.flash_until = {'TXD': 0.0, 'RXD': 0.0}
         self.dyn = {}
         self.state = {}
@@ -552,7 +708,66 @@ class Board3D:
         c.bind('<Button-4>', lambda e: self._zoom(1))
         c.bind('<Button-5>', lambda e: self._zoom(-1))
         c.bind('<Motion>', self._hover)
-        w.bind('<Key-r>', lambda e: self.view('3d'))
+        w.bind('<KeyPress>', self._key_down)
+        w.bind('<KeyRelease>', self._key_up)
+
+    def _help_text(self):
+        s = ('Sol tik + surukle: dondur   Sag tik / Shift + surukle: kaydir   Tekerlek: yakinlas   '
+             'S1 (P1.3) ve S2 (RESET) tiklanabilir')
+        if self.scene.instrument:
+            s = ('Enstruman: tuslara tikla veya klavye A S D F G H J K = Do..Do\', R = REC, P = PLAY '
+                 '(PLAY 1 s basili = oyun)   Sol tik + surukle: dondur   Tekerlek: yakinlas   0: gorunumu sifirla')
+        return s
+
+    def set_instrument(self, on):
+        """Breadboard'u sahneye ekle/kaldir (sahne yeniden kurulur)."""
+        if self.scene.instrument == bool(on):
+            return
+        self.scene = Scene(instrument=bool(on))
+        self.cam.fit(self.scene.extent)
+        self.cam.preset('3d')
+        self.cv.delete('all')
+        self._pool = None
+        self._hud = None
+        self.state = {}
+        self.info.set(self._help_text())
+        self.redraw()
+
+    # --- klavye: tus basili tutulunca macOS/X11 otomatik tekrar gonderir; birakma 40 ms geciktirilir
+    def _key_down(self, e):
+        k = (e.keysym or '').lower()
+        ref = KEYBOARD.get(k) if self.scene.instrument else None
+        if ref:
+            job = self._key_up_jobs.pop(ref, None)
+            if job:
+                self.win.after_cancel(job)
+            self._inst_press(ref)
+            return 'break'
+        if k in ('r', '0') and not ref:
+            self.view('3d')
+
+    def _key_up(self, e):
+        ref = KEYBOARD.get((e.keysym or '').lower()) if self.scene.instrument else None
+        if ref:
+            old = self._key_up_jobs.pop(ref, None)
+            if old:
+                self.win.after_cancel(old)
+            self._key_up_jobs[ref] = self.win.after(40, lambda: self._inst_release(ref))
+            return 'break'
+
+    def _inst_press(self, ref):
+        inst = getattr(self.app, 'instrument', None)
+        if inst is None or ref in inst.held:
+            return
+        inst.press(ref)
+        self.update_state(force=True)
+
+    def _inst_release(self, ref):
+        self._key_up_jobs.pop(ref, None)
+        inst = getattr(self.app, 'instrument', None)
+        if inst is not None and ref in inst.held:
+            inst.release(ref)
+            self.update_state(force=True)
 
     # --- dis API ---
     def alive(self):
@@ -575,6 +790,10 @@ class Board3D:
             self.win.tk.call('set', 'tk::mac::CGAntialiasLimit', 0)
         if self.pressed['S1']:
             self.app.cpu.p1.set_input(3, 1)
+        inst = getattr(self.app, 'instrument', None)
+        if inst is not None:
+            for ref in list(inst.held):
+                inst.release(ref)
         self.win.destroy()
         if getattr(self.app, 'board3d', None) is self:
             self.app.board3d = None
@@ -616,14 +835,27 @@ class Board3D:
         now = time.perf_counter()
         for k in ('TXD', 'RXD'):
             st[('shunt', k)] = self.flash_until[k] > now
+        inst = getattr(self.app, 'instrument', None)
+        if self.scene.instrument:
+            for i in range(8):
+                st[('lens', f'L{i + 1}')] = 1.0 if inst and inst.leds >> i & 1 else 0.0
+            st[('lens', 'LS')] = 1.0 if inst and inst.status_led else 0.0
+            for wch in 'AB':
+                st[('buzz', wch)] = bool(inst and inst.buzzer(wch))
+            for ref in INST_KEYS:
+                st[('key', ref)] = bool(inst and ref in inst.held)
         self._pins = pins
         return st
 
     def _role_fill(self, role, val):
         """(renk veya None=varsayilan, gorunur mu)"""
         kind, key = role
+        if kind == 'key':
+            return (shade(KEY_CAP[key], 0.5) if val else None), True
+        if kind == 'buzz':
+            return (BUZ_GLOW if val else None), True
         if kind == 'lens' or kind == 'spill':
-            col = LEDS[key][0]
+            col = (LEDS.get(key) or INST_LEDS[key])[0]
             if col == 'rgb':
                 r, g, b = val
                 lit = r or g or b
@@ -688,6 +920,10 @@ class Board3D:
         else:
             mode = {'halt': 'Durdu (jmp $)', 'break': 'Breakpoint', 'sleep': 'Uyuyor'}.get(cpu.stop, 'Duraklatildi')
         txt = f'{mode}   PC={cpu.r[0]:04X}   {cpu.cycles} cycle'
+        inst = getattr(app, 'instrument', None)
+        if inst is not None and self.scene.instrument:
+            audio = getattr(app, 'audio', None)
+            txt += f'\n{inst.describe()}   ses: {audio.backend if audio else "-"}'
         self._hud_t = time.perf_counter()
         if self.cv.itemcget(self._hud, 'text') != txt:
             self.cv.itemconfigure(self._hud, text=txt)
@@ -789,19 +1025,30 @@ class Board3D:
             if role:
                 self.dyn.setdefault(role, []).append((it, base, k, 'face'))
 
+        def dist2(lo, hi):
+            dx = max(lo[0] - cx, 0.0, cx - hi[0])
+            dy = max(lo[1] - cy, 0.0, cy - hi[1])
+            dz = max(lo[2] - cz, 0.0, cz - hi[2])
+            return dx * dx + dy * dy + dz * dz
+
+        board_d = dist2((0.0, 0.0, -sc.T), (B.W, B.H, 0.0))
+
         def draw_groups(gside):
+            """gside tarafindaki kart parcalari + kartin disindaki (free) gruplar: kameraya kartin kendisinden
+            uzaksa kart cizilmeden once, yakinsa sonra. Breadboard govdesi (base) kendi parcalarindan once."""
             gs = []
             for g in sc.groups:
-                if g.side != gside:
+                d = dist2(g.lo, g.hi)
+                if g.free:
+                    if (d > board_d) != (gside == pre):
+                        continue
+                elif g.side != gside:
                     continue
-                dx = max(g.lo[0] - cx, 0.0, cx - g.hi[0])
-                dy = max(g.lo[1] - cy, 0.0, cy - g.hi[1])
-                dz = max(g.lo[2] - cz, 0.0, cz - g.hi[2])
-                gs.append((dx * dx + dy * dy + dz * dz, g))
-            gs.sort(key=lambda t: -t[0])
-            flip = (gside == 'B') == above
+                gs.append((d, g))
+            gs.sort(key=lambda t: (not t[1].base, -t[0]))
             fx, fy, fz = f
             for _, g in gs:
+                flip = (g.side == 'B') == above
                 boxes = [bx for bx in g.boxes if (hq or not bx.detail)
                          and (bx.only is None or self.pressed.get(bx.only[0]) == bx.only[1])]
                 if flip:
@@ -812,7 +1059,7 @@ class Board3D:
                     tags = (bx.tag, 'dyn') if bx.tag else ('dyn',)
                     for face in visible(bx.faces):
                         draw_face(face, tags)
-                if g.label and gside == 'T' and above:
+                if g.label and g.side == 'T' and above:
                     self._draw_label(g.label, cam)
 
         def draw_board():
@@ -901,6 +1148,10 @@ class Board3D:
 
     def _b1_down(self, e):
         t = self._tag_under()
+        if t in INST_KEYS and self.scene.instrument:
+            self._drag = ('ikey', t)
+            self._inst_press(t)
+            return
         if t in ('S1', 'S2'):
             self.pressed[t] = True
             if t == 'S1':
@@ -912,10 +1163,14 @@ class Board3D:
         self._start(e, 'pan' if e.state & 1 else 'rot')
 
     def _b1_move(self, e):
-        if self._drag and self._drag[0] != 'button':
+        if self._drag and self._drag[0] not in ('button', 'ikey'):
             self._move(e)
 
     def _b1_up(self, e):
+        if self._drag and self._drag[0] == 'ikey':
+            self._inst_release(self._drag[1])
+            self._drag = None
+            return
         if self._drag and self._drag[0] == 'button':
             t = self._drag[1]
             self.pressed[t] = False
@@ -940,7 +1195,7 @@ class Board3D:
         self._drag = (mode, e.x, e.y)
 
     def _move(self, e):
-        if not self._drag or self._drag[0] == 'button':
+        if not self._drag or self._drag[0] in ('button', 'ikey'):
             return
         mode, x0, y0 = self._drag
         dx, dy = e.x - x0, e.y - y0
@@ -978,6 +1233,29 @@ class Board3D:
                 s = f'{where}   {sig_name(sig)}   {"cikis" if out else "giris"} = {lvl}'
             else:
                 s = f'{where}   {sig}'
+        elif t in INST_LEDS:
+            s = INST_LEDS[t][2]
+        elif t in INST_KEYS:
+            names = dict((k, (n, b)) for k, n, b in I.KEYS)
+            if t in names:
+                n, b = names[t]
+                s = f'{t}: {n} tusu, P1.{b} (GND\'ye basar)   klavye: {"asdfghjk"[b].upper()}'
+            else:
+                s = f'{t} tusu, P2.{4 if t == "REC" else 5}   klavye: {t[0]}'
+        elif t.startswith('W:'):
+            sig = t[2:]
+            (hdr, num), _ = I.WIRES[sig]
+            mp = {'J1': J1_MAP, 'J2': J2_MAP}[hdr]
+            s = f'Kablo {sig}: {hdr}.{num} ({sig_name(mp[num])}) -> breadboard'
+        elif t in ('U2', 'BZA', 'BZB', 'Q1', 'Q2') or t[:1] == 'R' and t[1:].isdigit():
+            inst = getattr(self.app, 'instrument', None)
+            s = {'U2': '74HC595: SER=P2.0 SRCLK=P2.2 RCLK=P2.3, Q0-Q7 -> LED1-LED8',
+                 'BZA': 'Buzzer A: P2.1 = TA1.1 -> Q1 (NPN)', 'BZB': 'Buzzer B: P2.6 = TA0.1 -> Q2 (NPN)',
+                 'Q1': 'Q1 2N2222: buzzer A surucusu', 'Q2': 'Q2 2N2222: buzzer B surucusu'}.get(
+                t, f'{t}: ' + ('1 kohm baz direnci' if t in ('R10', 'R11') else '330 ohm LED direnci'))
+            if inst is not None and t in ('BZA', 'BZB'):
+                hz = inst.buzzer(t[2])
+                s += f'   {I.note_name(hz)[0]} {hz:.1f} Hz' if hz else '   sessiz'
         elif t in LEDS:
             col, src, jmp = LEDS[t]
             ad = {'green': 'yesil', 'red': 'kirmizi', 'yellow': 'sari', 'rgb': 'RGB'}[col]

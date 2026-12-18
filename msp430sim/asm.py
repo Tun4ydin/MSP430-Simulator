@@ -3,6 +3,7 @@ import ast
 import difflib
 import re
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from .cpu import SYMBOLS
 
@@ -21,7 +22,8 @@ EMU = dict(
     setn=('bis', ['#4', 'sr']), eint=('bis', ['#8', 'sr']), dint=('bic', ['#8', 'sr']))
 DIRECTIVES = {'.org', '.word', '.byte', '.ascii', '.asciz', '.string', '.space', '.skip', '.align',
               '.equ', '.set', '.text', '.data', '.bss', '.global', '.globl', '.sect', '.short', '.cdecls',
-              '.def', '.retain', '.retainrefs'}
+              '.def', '.retain', '.retainrefs', '.include', '.copy', '.end', '.ref'}
+RAM_START, RAM_END = 0x0200, 0x0400
 CG = {0: (3, 0), 1: (3, 1), 2: (3, 2), 4: (2, 2), 8: (2, 3), -1: (3, 3)}
 TOKEN = re.compile(r"\s*(0[xX][0-9a-fA-F]+|\d[0-9a-fA-F]*[hH]\b|0[bB][01]+|[01]+[bB]\b|\d+|%[01]+|'(?:\\.|[^'])'|[A-Za-z_.][\w.$]*|\$|<<|>>|[-+*/&|^~()%])")
 REGNAME = {'pc': 0, 'sp': 1, 'sr': 2, 'cg': 3}
@@ -38,6 +40,7 @@ class Result:
     symbols: dict = field(default_factory=dict)
     errors: list = field(default_factory=list)     # (satir_no, mesaj)
     warnings: list = field(default_factory=list)   # (satir_no, mesaj)
+    files: list = field(default_factory=list)      # .include ile okunan dosyalar
 
 
 def _reg(s):
@@ -140,7 +143,7 @@ class Asm:
 
     def warn(self, st, msg):
         if self.final:
-            self.res.warnings.append((st['no'], msg))
+            self.res.warnings.append((st['no'], self._at(st, msg)))
 
     @staticmethod
     def known(w):
@@ -264,9 +267,16 @@ class Asm:
         raise AsmError(f'bilinmeyen komut: {st["op"]}{self.suggest(st["op"])}')
 
     # --- satir ayristirma ---
-    def parse(self, text):
+    def parse(self, text, base_dir=None, where=None, seen=None):
+        """where: (ana dosyadaki .include satiri, dosya adi) -- dahil edilen dosyalar icin."""
         stmts = []
+        seen = set() if seen is None else seen
         for no, raw in enumerate(text.splitlines(), 1):
+            if where:                                    # hata: ana dosyada .include satiri + "dosya:satir"
+                top, fname = where
+                tag = dict(no=top, where=f'{fname}:{no}')
+            else:
+                tag = dict(no=no)
             line = _strip_comment(raw).rstrip()
             labels = []
             while True:
@@ -282,7 +292,7 @@ class Asm:
                     w2 = rest.split(None, 1)[0].lower() if rest else ''
                     if not rest:
                         if self.suggest(m[1], 0.75):
-                            self.res.warnings.append((no, f"'{m[1]}' etiket sayildi, komut mu?{self.suggest(m[1], 0.75)}"))
+                            self.res.warnings.append((tag['no'], f"'{m[1]}' etiket sayildi, komut mu?{self.suggest(m[1], 0.75)}"))
                         labels.append(m[1])
                         line = ''
                     elif self.known(w2) or w2 in DIRECTIVES:
@@ -291,17 +301,45 @@ class Asm:
             line = line.strip()
             if not line:
                 if labels:
-                    stmts.append(dict(no=no, text=raw, labels=labels, op=None))
+                    stmts.append(dict(tag, text=raw, labels=labels, op=None))
                 continue
             parts = line.split(None, 1)
             op = parts[0].lower()
             args = _split(parts[1]) if len(parts) > 1 else []
-            stmts.append(dict(no=no, text=raw, labels=labels, op=op, args=args, nocg=[False, False]))
+            if op == '.end':                             # TI: dosyanin geri kalani okunmaz
+                if labels:
+                    stmts.append(dict(tag, text=raw, labels=labels, op=None))
+                break
+            if op in ('.include', '.copy'):
+                stmts += self._include(args, tag, raw, labels, base_dir, seen)
+                continue
+            stmts.append(dict(tag, text=raw, labels=labels, op=op, args=args, nocg=[False, False]))
         # "NAME .equ expr" -> ".equ NAME, expr"
         for st in stmts:
             if st['op'] in ('.equ', '.set') and len(st['args']) == 1 and st['labels']:
                 st['args'] = [st['labels'].pop(), st['args'][0]]
         return stmts
+
+    def _include(self, args, tag, raw, labels, base_dir, seen):
+        """.include "dosya": ayni dosya bir kez okunur (TI projelerinde her .asm defs.inc'i tekrar dahil eder)."""
+        out = [dict(tag, text=raw, labels=labels, op=None)] if labels else []
+        if len(args) != 1:
+            self.res.errors.append((tag['no'], '.include "dosya" bekleniyor'))
+            return out
+        name = args[0].strip().strip('"\'')
+        path = Path(name) if Path(name).is_absolute() else Path(base_dir or '.') / name
+        try:
+            key = path.resolve()
+            text = path.read_text(encoding='utf-8', errors='replace')
+        except OSError:
+            self.res.errors.append((tag['no'], f'{tag.get("where", "")} .include: dosya bulunamadi: {path}'.strip()))
+            return out
+        if key in seen:
+            return out
+        seen.add(key)
+        self.files.append(str(key))
+        top = tag['no']
+        return out + self.parse(text, path.parent, (top, path.name), seen)
 
     # --- gecis ---
     def emit(self, addr, data, st):
@@ -348,6 +386,7 @@ class Asm:
 
     def one_pass(self, stmts):
         pc, sec, secs = 0xC000, '.text', {'.text': 0xC000}
+        bss = RAM_START                                  # .bss: RAM'de sirayla yer ayrilir (TI linker gibi)
         for st in stmts:
             try:
                 op = st['op']
@@ -363,7 +402,18 @@ class Asm:
                     secs[sec], sec = pc, (args[0].strip('"') if op == '.sect' and args else '.text')
                     pc = secs.get(sec, self.SECTION_BASE(sec, pc))
                     continue
-                if op in ('.data', '.bss', '.global', '.globl', '.cdecls', '.def', '.retain', '.retainrefs'):
+                if op == '.bss':                         # .bss ad, boyut[, hizalama]
+                    if len(args) < 2:
+                        raise AsmError('.bss ad, boyut[, hizalama]')
+                    size = self.ev(args[1], pc)
+                    align = self.ev(args[2], pc) if len(args) > 2 else (2 if size > 1 else 1)
+                    bss += -bss % max(align, 1)
+                    self.define(args[0].strip(), bss, st['no'])
+                    bss += size
+                    if self.final and bss > RAM_END:
+                        raise AsmError(f'.bss RAM disina tasti (0x{bss:04X} > 0x03FF)')
+                    continue
+                if op in ('.data', '.global', '.globl', '.cdecls', '.def', '.ref', '.retain', '.retainrefs'):
                     continue
                 if op == '.org':
                     pc = self.ev(args[0], pc) & 0xFFFF
@@ -401,14 +451,19 @@ class Asm:
                         self.emit(pc, data, st)
                     pc += len(data)
             except AsmError as e:
-                self.res.errors.append((st['no'], str(e)))
+                self.res.errors.append((st['no'], self._at(st, str(e))))
             except IndexError:
-                self.res.errors.append((st['no'], f'{st["op"]}: eksik operand'))
+                self.res.errors.append((st['no'], self._at(st, f'{st["op"]}: eksik operand')))
             except Exception as e:                             # assembler cokmesin: satir hatasi olarak bildir
-                self.res.errors.append((st['no'], f'{st["op"]}: {type(e).__name__}: {e}'))
+                self.res.errors.append((st['no'], self._at(st, f'{st["op"]}: {type(e).__name__}: {e}')))
 
-    def run(self, text):
-        stmts = self.parse(text)
+    @staticmethod
+    def _at(st, msg):
+        return f'{st["where"]}: {msg}' if 'where' in st else msg
+
+    def run(self, text, base_dir=None):
+        self.files = []
+        stmts = self.parse(text, base_dir)
         self.syms, self.defined, self.mem = dict(SYMBOLS), {}, {}
         self.one_pass(stmts)
         if not self.res.errors:
@@ -430,9 +485,26 @@ class Asm:
                 prev = a
             r.image = {a: bytes(d) for a, d in runs}
         r.symbols = {k: v for k, v in self.syms.items() if k in self.defined or k not in SYMBOLS}
+        r.files = list(self.files)
         r.errors.sort()
         return r
 
 
-def assemble(text):
-    return Asm().run(text)
+def assemble(text, base_dir=None):
+    """base_dir: .include dosyalarinin arandigi klasor (genelde kaynak dosyanin klasoru)."""
+    return Asm().run(text, base_dir)
+
+
+def project_entry(folder):
+    """CCS projesi gibi bir klasor: tum .asm dosyalari tek programdir (main.asm once). Giris metnini uretir."""
+    folder = Path(folder)
+    files = sorted(folder.glob('*.asm'), key=lambda p: (p.name.lower() != 'main.asm', p.name.lower()))
+    lines = [f'; Proje klasoru: {folder.name} ({len(files)} kaynak dosya)',
+             '; Bu metin otomatik uretildi; dosyalari kendi editorunuzde degistirip F3 ile yeniden assemble edin.',
+             ';']
+    lines += [f'            .include "{p.name}"' for p in files]
+    return '\n'.join(lines) + '\n'
+
+
+def assemble_project(folder):
+    return assemble(project_entry(folder), folder)
