@@ -1,0 +1,462 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Songs for the instrument</title>
+<style>
+:root{
+  --bench:#c8d0d2; --ink:#1d2629; --ink2:#4b595d; --line:#a5b1b4; --panel:#dde3e4; --light:#eef1f1;
+  --pcb:#94232a; --screen:#203036; --one:#8dff6a; --two:#6fd3ff; --bad:#7c1c14;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  --sans:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+}
+*{box-sizing:border-box}
+html{background:var(--bench);color:var(--ink);font:15px/1.45 var(--sans)}
+body{margin:0 auto;max-width:1300px;padding:20px 20px 40px}
+header{display:flex;flex-wrap:wrap;align-items:center;gap:10px 18px;margin-bottom:16px}
+h1{font-size:19px;margin:0 auto 0 0;font-weight:650;letter-spacing:-.01em}
+h2{font-size:15px;margin:0;font-weight:650}
+button,select,input{font:inherit;color:inherit}
+button{cursor:pointer}
+button:disabled{cursor:default;opacity:.5}
+:focus-visible{outline:3px solid #14566b;outline-offset:2px}
+[hidden]{display:none!important}
+.tool,select,input[type=text]{background:var(--light);border:1px solid var(--line);border-radius:6px;padding:6px 12px;text-decoration:none;color:var(--ink)}
+.tool:hover:enabled,a.tool:hover{background:#fff}
+.main{background:var(--pcb);border-color:var(--pcb);color:#fff}
+.main:hover:enabled{background:#a92a32}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:14px;min-width:0}
+.row{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}
+.push{margin-left:auto}
+.quiet{color:var(--ink2)}
+.bad{color:var(--bad)}
+.num{font-variant-numeric:tabular-nums}
+.small{font-size:13px;margin:12px 0 0}
+a{color:inherit}
+.controls select{width:100%;text-overflow:ellipsis}
+#message{border-radius:8px;padding:10px 14px;margin:0 0 14px;background:#fff3f1;border:1px solid #c5483d;color:var(--bad)}
+#message.good{background:#eef8ee;border-color:#5e9a62;color:#1e4d23}
+#slots{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:8px;margin:12px 0}
+#slots label{display:block;font-weight:600;font-size:13px}
+#slots select{display:block;width:100%;margin-top:4px;padding:6px 4px;font-weight:400;font-size:14px;text-overflow:ellipsis}
+#slots .new select{border-color:var(--pcb);box-shadow:inset 0 0 0 1px var(--pcb)}
+.bar{height:10px;border-radius:5px;background:#b9c4c6;overflow:hidden;flex:1 1 160px}
+.bar i{display:block;height:100%;width:0;background:#4d7d86}
+.bar.full i{background:#c5483d}
+#work{display:grid;grid-template-columns:320px minmax(0,1fr);gap:14px;margin-top:14px;align-items:start}
+#library{list-style:none;margin:12px 0 0;padding:0;max-height:560px;overflow-y:auto}
+#library button{display:block;width:100%;text-align:left;border:0;background:none;padding:8px 10px;border-radius:6px}
+#library button:hover:enabled{background:var(--light)}
+#library button:disabled{opacity:1}
+#library [aria-current=true]{background:var(--ink)!important;color:#fff}
+#library [aria-current=true] small{color:#c9d3d5}
+#library b{display:block;font-weight:550;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#library small{display:block;color:var(--ink2)}
+#library small.bad{color:var(--bad)}
+.drop #lib{outline:3px dashed var(--pcb);outline-offset:-3px}
+#title{font-weight:650;flex:1 1 200px;min-width:0}
+canvas{display:block;width:100%;background:var(--screen);border-radius:5px;touch-action:none}
+#whole{height:92px;cursor:grab;margin-top:12px}
+#whole:active{cursor:grabbing}
+#zoom{height:190px;margin-top:8px}
+.controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px 22px;margin-top:14px}
+.controls h3{font-size:13px;font-weight:600;margin:0 0 5px;color:var(--ink2)}
+.controls input[type=range]{width:100%;accent-color:var(--pcb);margin:6px 0}
+.pair{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden;background:var(--light)}
+.pair button,.pair output{border:0;background:none;padding:6px 10px;white-space:nowrap}
+.pair *+*{border-left:1px solid var(--line)}
+.pair output{min-width:86px;text-align:center}
+.pair [aria-pressed=true]{background:var(--ink);color:#fff}
+@media (max-width:1000px){#slots{grid-template-columns:repeat(4,minmax(0,1fr))}#work{grid-template-columns:1fr}#library{max-height:260px}}
+@media (max-width:560px){#slots{grid-template-columns:repeat(2,minmax(0,1fr))}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Songs for the instrument</h1>
+  <a class="tool" href="/">Back to the instrument</a>
+</header>
+<div id="message" role="status" hidden></div>
+
+<section class="panel" aria-labelledby="h-keys">
+  <div class="row"><h2 id="h-keys">One song for each key</h2><span class="quiet" id="changed"></span>
+    <button class="tool main push" id="put">Put these songs on the instrument</button></div>
+  <div id="slots"></div>
+  <div class="row"><span>Program memory</span><div class="bar" id="bar"><i></i></div><span class="num" id="mem"></span></div>
+</section>
+
+<div id="work">
+  <section class="panel" id="lib" aria-labelledby="h-lib">
+    <div class="row"><h2 id="h-lib">Library</h2><button class="tool push" id="add">Add music files</button></div>
+    <input type="file" id="file" accept=".mp3,.m4a,.aac,.wav,.flac,.ogg,.mid,.midi" multiple hidden>
+    <input type="file" id="notefile" accept=".mid,.midi" hidden>
+    <div id="setup" hidden>
+      <p id="needs"></p>
+      <button class="tool main" id="install">Download and install</button>
+      <p class="quiet" id="setuptext" style="overflow-wrap:anywhere"></p>
+    </div>
+    <ul id="library"></ul>
+    <p class="quiet small">Note files come from two open collections, both CC BY 4.0: <a href="https://colinraffel.com/projects/lmd/" target="_blank" rel="noreferrer">Lakh MIDI Dataset</a> and <a href="https://zenodo.org/records/15571083" target="_blank" rel="noreferrer">PDMX</a>. The search runs on this computer.</p>
+  </section>
+
+  <section class="panel" aria-label="Chosen song">
+    <p class="quiet" id="none" style="margin:0">Choose a song from the library to hear it and to change which part of it is used. You can also drop MP3 files anywhere on this page.</p>
+    <div id="editor" hidden>
+      <div class="row">
+        <input type="text" id="title" maxlength="60" aria-label="Song name">
+        <button class="tool" id="hear">Play buzzers</button><button class="tool" id="orig">Play recording</button><button class="tool" id="both">Play both</button>
+        <button class="tool" id="stop" disabled>Stop</button>
+      </div>
+      <canvas id="whole" aria-label="Whole song. The bright part is used. Drag it to choose another part."></canvas>
+      <canvas id="zoom" aria-label="Notes of the two buzzers"></canvas>
+      <p class="quiet" id="facts" style="margin:8px 0 0"></p>
+      <div class="controls" id="controls">
+        <div><h3>Start</h3><span class="pair"><button data-start="-1" aria-label="One second earlier">−1 s</button><button data-start="-0.1" aria-label="A little earlier">−0.1</button><output id="start" class="num"></output><button data-start="0.1" aria-label="A little later">+0.1</button><button data-start="1" aria-label="One second later">+1 s</button></span></div>
+        <div><h3>Length: <span id="len" class="num"></span></h3><input type="range" id="length" min="5" step="1" aria-label="Length in seconds"></div>
+        <div><h3>Take the melody from</h3><span class="pair"><button data-source="midi" title="Exact notes from a file, written down by a person">Note file</button><button data-source="sung" title="Where the singer rests for more than 2 seconds, the instruments play">Singing</button><button data-source="played">Instruments</button></span></div>
+        <div id="filebox"><h3>Note file</h3><select id="version" aria-label="Which note file"></select></div>
+        <div id="voicebox"><h3>Melody part of the file</h3><select id="voice" aria-label="Which part plays the melody"></select></div>
+        <div><h3>Rhythm</h3><label><input type="checkbox" id="snap"> Snap to the beat</label></div>
+        <div><h3>Pitch in half steps</h3><span class="pair"><button data-shift="-1" aria-label="Lower">−</button><output id="shift" class="num"></output><button data-shift="1" aria-label="Higher">+</button></span></div>
+        <div><h3>Buzzer 2</h3><label><input type="checkbox" id="bass"> Play the bass</label></div>
+        <div><h3>Library</h3><span class="row"><button class="tool" id="attach">Add a note file (MIDI)</button><button class="tool" id="delete">Delete this song</button></span></div>
+      </div>
+      <p class="quiet" id="nofile" style="margin:14px 0 0">The collection has no note file that fits this recording, so the notes were taken from the sound, which is less exact. If the name above is not the real name of the song, correct it and the search runs again. You can also <a id="bitmidi" target="_blank" rel="noreferrer">look on BitMidi</a>, download the file there and add it with "Add a note file".</p>
+    </div>
+  </section>
+</div>
+
+<script>
+const KEYS = ['Do', 'Re', 'Mi', 'Fa', 'Sol', 'La', 'Si', 'High Do'];
+const $ = id => document.getElementById(id);
+const all = q => document.querySelectorAll(q);
+let list = null, keys = null, cur = null, dirty = false;     // cur = details of the song in the editor
+
+function say(text, good) {
+  $('message').hidden = !text;
+  $('message').textContent = text;
+  $('message').classList.toggle('good', !!good);
+}
+async function call(path, body) {
+  let r, data;
+  try {
+    r = await fetch(path, body === undefined ? {} : {method: 'POST', body: body instanceof Blob ? body : JSON.stringify(body)});
+    data = await r.json();
+  } catch { throw new Error('No answer from the simulator. Is it still running?'); }
+  if (!r.ok) throw new Error(data.error);
+  return data;
+}
+const attempt = f => async (...a) => { try { return await f(...a); } catch (e) { say(e.message); } };
+const time = s => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}`;
+
+// ---- library and keys
+let timer = 0, searching = false;
+const refresh = attempt(async () => {
+  clearTimeout(timer);
+  try {
+    list = await call('/songs/list');
+    if (!dirty) keys = [...list.keys];
+    keys = keys.map(k => list.songs.some(s => s.id === k && s.state === 'ok') ? k : null);
+    if (list.problem) say(list.problem);
+    show();
+    const now = !!list.songs.find(s => s.id === cur?.id)?.text;
+    if (searching && !now && cur) { searching = false; await open(cur.id); }       // its note file has arrived
+    searching = now;
+  } finally {
+    timer = setTimeout(refresh, !list || list.setup != null || list.songs.some(s => s.state === 'work' || s.state === 'ok' && s.text) ? 700 : 4000);
+  }
+});
+function show() {
+  $('setup').hidden = list.installed && list.notes;
+  $('needs').textContent = 'Downloaded once, then everything works without the internet: '
+    + [list.installed ? '' : 'the converter for music files (about 1 GB)', list.notes ? '' : 'the note collection with 240,000 songs (675 MB, then 470 MB on the disk)'].filter(Boolean).join(' and ') + '.';
+  $('install').disabled = list.setup != null;
+  $('setuptext').textContent = list.setup ?? list.setup_error;
+  const songs = [...list.songs].reverse().sort((a, b) => b.mine - a.mine);     // newest of your own files first
+  const items = songs.map(s => {
+    const li = document.createElement('li'), b = document.createElement('button'), n = document.createElement('b'), t = document.createElement('small');
+    n.textContent = s.name;
+    t.textContent = {work: s.text, error: s.text, empty: 'No notes found in the chosen part', ok: s.text || (s.mine ? `${s.size} bytes` : s.by)}[s.state];
+    if (s.state === 'error') { t.className = 'bad'; b.title = 'Click to delete it'; }
+    b.append(n, t);
+    b.disabled = s.state === 'work';
+    b.setAttribute('aria-current', cur?.id === s.id);
+    b.addEventListener('click', () => s.state === 'error' ? remove(s.id, s.name) : open(s.id));
+    li.append(b);
+    return li;
+  });
+  const focus = [...$('library').querySelectorAll('button')].indexOf(document.activeElement);
+  $('library').replaceChildren(...items);
+  if (focus >= 0) $('library').querySelectorAll('button')[focus]?.focus();
+  if (!$('slots').contains(document.activeElement)) slots();
+  memory();
+}
+function slots() {
+  $('slots').replaceChildren(...KEYS.map((name, i) => {
+    const l = document.createElement('label'), s = document.createElement('select');
+    s.add(new Option('no song', ''));
+    for (const x of list.songs) if (x.state === 'ok') s.add(new Option(x.name, x.id));
+    s.value = keys[i] ?? '';
+    s.addEventListener('change', () => { keys[i] = s.value || null; dirty = true; l.classList.add('new'); memory(); });
+    l.classList.toggle('new', keys[i] !== list.keys[i]);
+    l.append(name, s);
+    return l;
+  }));
+}
+function memory() {
+  const used = list.base + keys.reduce((n, k) => n + (list.songs.find(s => s.id === k)?.size ?? 0), 0), full = used > list.total;
+  $('bar').firstElementChild.style.width = Math.min(100, 100 * used / list.total) + '%';
+  $('bar').classList.toggle('full', full);
+  $('mem').textContent = `${used} of ${list.total} bytes` + (full ? '. Too much: make a song shorter' : '');
+  $('mem').classList.toggle('bad', full);
+  $('put').disabled = full;
+  $('changed').textContent = !list.current || keys.some((k, i) => k !== list.keys[i]) ? 'Not on the instrument yet' : '';
+}
+$('put').addEventListener('click', attempt(async () => {
+  await settled();
+  const r = await call('/songs/put', {keys});
+  dirty = false;
+  say(`Done. The firmware file has the new songs (${r.used} bytes) and the simulator has started it. Hold PLAY and press a key to hear them.`, true);
+  await refresh();
+  slots();
+}));
+$('install').addEventListener('click', attempt(async () => { await call('/songs/install', {}); refresh(); }));
+
+const upload = attempt(async files => {
+  say('');
+  for (const f of files) {
+    if (f.size > 80e6) { say(`${f.name} is larger than 80 MB.`); continue; }
+    await call('/songs/add?name=' + encodeURIComponent(f.name), f);
+    refresh();
+  }
+});
+$('add').addEventListener('click', () => $('file').click());
+$('file').addEventListener('change', async () => { await upload([...$('file').files]); $('file').value = ''; });
+addEventListener('dragover', e => { e.preventDefault(); document.body.classList.add('drop'); });
+addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('drop'); });
+addEventListener('drop', e => { e.preventDefault(); document.body.classList.remove('drop'); upload([...e.dataTransfer.files]); });
+
+const remove = attempt(async (id, name) => {
+  if (!confirm(`Delete "${name}" from the library?`)) return;
+  await call('/songs/delete', {id});
+  if (cur?.id === id) { stop(); cur = null; $('editor').hidden = true; $('none').hidden = false; }
+  refresh();
+});
+
+// ---- editor
+const open = attempt(async id => {
+  stop();
+  await settled();
+  cur = await call('/songs/song/' + id);
+  $('none').hidden = true;
+  $('editor').hidden = false;
+  $('title').value = cur.name;
+  $('title').disabled = !cur.mine;
+  $('controls').hidden = $('whole').hidden = !cur.set;
+  $('orig').hidden = $('both').hidden = !cur.recording;
+  edit();
+  show();
+});
+function edit() {
+  if (cur.set) {
+    const s = cur.set;
+    $('start').textContent = time(s.start);
+    $('length').max = Math.min(cur.longest, Math.floor(cur.seconds));
+    $('length').value = s.length;
+    $('len').textContent = Math.round(s.length * cur.pace) + ' s';
+    const midi = s.source === 'midi', fill = (box, names, i) => { box.replaceChildren(...names.map((n, k) => new Option(n, k))); box.value = i; };
+    $('filebox').hidden = $('voicebox').hidden = !midi;
+    if (midi) {
+      const from = {own: 'your file', lakh: 'Lakh', pdmx: 'PDMX'};
+      fill($('version'), cur.files.map(f => `${f.title}${f.artist ? ', ' + f.artist : ''} (${from[f.source]})`), s.file);
+      fill($('voice'), cur.files[s.file].voices, s.voice);
+    }
+    all('[data-source]').forEach(b => { b.disabled = b.dataset.source === 'midi' ? !cur.files.length : !cur.recording; });
+    $('snap').checked = s.snap && cur.beats;
+    $('snap').disabled = !cur.beats;
+    $('nofile').hidden = !!cur.files.length || searching;
+    $('bitmidi').href = 'https://bitmidi.com/search?q=' + encodeURIComponent(cur.name);
+    $('shift').textContent = s.shift > 0 ? '+' + s.shift : s.shift;
+    $('bass').checked = s.bass;
+    all('[data-source]').forEach(b => b.setAttribute('aria-pressed', b.dataset.source === s.source));
+  }
+  const n = cur.voices.map(v => v.length);
+  $('facts').textContent = !n[0] && !n[1] ? 'No notes here. Choose another part, or take the melody from the other source.'
+    : `Melody ${n[0]} notes (green), bass ${n[1]} notes (blue), ${cur.size} bytes. ` +
+      (cur.points ? `In the game you play ${cur.points} of the notes.` : 'Too few notes for the game: this song will not be offered there.') +
+      (cur.set?.snap && cur.beats && !cur.snapped ? ' The notes of this file do not follow a beat, so they keep their own timing.' : '');
+  draw();
+}
+let waiting = 0, sending = null;
+function change(s) {                             // show it at once, let the server work it out a moment later
+  Object.assign(cur.set, s);
+  cur.set.start = Math.max(0, Math.min(cur.set.start, cur.seconds - cur.set.length));
+  stop();
+  edit();
+  clearTimeout(waiting);
+  waiting = setTimeout(submit, 160);
+}
+const submit = attempt(async () => {
+  waiting = 0;
+  const mine = cur;
+  sending = call('/songs/change', {id: cur.id, set: cur.set});
+  try {
+    const d = await sending;
+    if (cur === mine && !waiting) { Object.assign(cur, d); edit(); const x = list.songs.find(s => s.id === d.id); if (x) { x.size = d.size; } memory(); refresh(); }
+  } finally { sending = null; }
+});
+async function settled() {                       // changes that are still on their way
+  if (waiting) { clearTimeout(waiting); await submit(); }
+  if (sending) await sending.catch(() => 0);
+}
+all('[data-start]').forEach(b => b.addEventListener('click', () => change({start: Math.round((cur.set.start + +b.dataset.start) * 100) / 100})));
+all('[data-source]').forEach(b => b.addEventListener('click', () => change({source: b.dataset.source})));
+all('[data-shift]').forEach(b => b.addEventListener('click', () => change({shift: Math.max(-12, Math.min(12, cur.set.shift + +b.dataset.shift))})));
+$('length').addEventListener('input', () => change({length: +$('length').value}));
+$('bass').addEventListener('change', () => change({bass: $('bass').checked}));
+$('snap').addEventListener('change', () => change({snap: $('snap').checked}));
+$('version').addEventListener('change', () => change({file: +$('version').value, voice: 0}));
+$('voice').addEventListener('change', () => change({voice: +$('voice').value}));
+$('attach').addEventListener('click', () => $('notefile').click());
+$('notefile').addEventListener('change', attempt(async () => {
+  const f = $('notefile').files[0], id = cur.id;
+  say('');
+  try { await settled(); await call(`/songs/attach/${id}?name=` + encodeURIComponent(f.name), f); } finally { $('notefile').value = ''; }
+  await refresh();
+  if (cur?.id === id && !searching) await open(id);
+}));
+$('delete').addEventListener('click', () => remove(cur.id, cur.name));
+$('title').addEventListener('change', attempt(async () => { const id = cur.id, r = await call('/songs/rename', {id, name: $('title').value}); $('title').value = cur.name = r.name; await refresh(); slots(); }));
+
+let grab = null;
+const at = e => { const r = $('whole').getBoundingClientRect(); return (e.clientX - r.left) / r.width * cur.seconds; };
+$('whole').addEventListener('pointerdown', e => {
+  const t = at(e), s = cur.set;
+  $('whole').setPointerCapture(e.pointerId);
+  grab = t >= s.start && t <= s.start + s.length ? t - s.start : s.length / 2;
+  move(e);
+});
+const move = e => { if (grab != null) change({start: Math.round((at(e) - grab) * 10) / 10}); };
+$('whole').addEventListener('pointermove', move);
+for (const t of ['pointerup', 'pointercancel']) $('whole').addEventListener(t, () => { grab = null; });
+
+// ---- pictures
+function paper(c) {
+  const d = devicePixelRatio || 1, w = c.width = c.clientWidth * d, h = c.height = c.clientHeight * d, g = c.getContext('2d');
+  return [g, w, h, d];
+}
+function notes(g, list, x, y, h, color) {
+  g.fillStyle = color;
+  for (const [a, b, p] of list) g.fillRect(x(a), y(p) - h / 2, Math.max(1, x(b) - x(a)), h);
+}
+function draw() {
+  if (!cur) return;
+  if (cur.set) {
+    const [g, w, h] = paper($('whole')), s = cur.set, x = t => t / cur.seconds * w, m = cur.melody, n = cur.level.length;
+    g.fillStyle = '#33474e';
+    cur.level.forEach((v, i) => { const q = v * h * 0.94; g.fillRect(i / n * w, (h - q) / 2, Math.max(1, w / n), q); });
+    const p = m.map(v => v[2]).sort((a, b) => a - b), low = p[Math.floor(p.length * 0.02)] ?? 50, high = p[Math.floor(p.length * 0.98)] ?? 70;
+    notes(g, m, x, v => h * (0.86 - 0.72 * (Math.max(low, Math.min(high, v)) - low) / Math.max(12, high - low)), Math.max(2, h / 34), '#8dff6a');
+    g.fillStyle = 'rgba(16,24,27,.62)';
+    g.fillRect(0, 0, x(s.start), h);
+    g.fillRect(x(s.start + s.length), 0, w, h);
+    g.strokeStyle = '#fff'; g.lineWidth = 2;
+    g.strokeRect(x(s.start) + 1, 1, x(s.length) - 2, h - 2);
+  }
+  const [g, w, h, d] = paper($('zoom')), end = total(), edge = 38 * d, x = t => edge + t / end * (w - edge), y = p => h - (p - 43) / 45 * h;
+  g.font = `${11 * d}px system-ui, sans-serif`; g.textBaseline = 'middle';
+  for (const [p, name] of [[48, 'Do3'], [60, 'Do4'], [72, 'Do5'], [84, 'Do6']]) {
+    g.fillStyle = '#3d525a'; g.fillRect(edge, y(p) - 0.5, w, 1);
+    g.fillStyle = '#9fb3b9'; g.fillText(name, 6 * d, y(p));
+  }
+  notes(g, cur.voices[1], x, y, h / 46, '#6fd3ff');
+  notes(g, cur.voices[0], x, y, h / 46, '#8dff6a');
+  if (playing) { g.fillStyle = '#fff'; g.fillRect(x(Math.max(0, audio.currentTime - playing.t0)), 0, 2 * d, h); }
+}
+const total = () => Math.max(1, cur.set ? cur.set.length * cur.pace : 0, ...cur.voices.map(v => v.at(-1)?.[1] ?? 0));
+addEventListener('resize', draw);
+
+// ---- sound: the preview plays the finished steps, so it has the same notes and times as the firmware
+let audio = null, playing = null, record = null;
+function stop() {
+  if (!playing) return;
+  playing.nodes.forEach(n => { try { n.stop(); } catch {} });
+  playing.out.disconnect();
+  playing = null;
+  $('stop').disabled = true;
+  draw();
+}
+function wav(sound, from, seconds) {              // a piece of the recording as a file
+  const rate = sound.sampleRate, a = Math.round(from * rate), n = Math.max(1, Math.min(sound.length - a, Math.round(seconds * rate)));
+  const left = sound.getChannelData(0), right = sound.getChannelData(sound.numberOfChannels - 1), d = new DataView(new ArrayBuffer(44 + 2 * n));
+  [0x52494646, 0, 0x57415645, 0x666d7420, 0, 0, 0, 0, 0, 0x64617461].forEach((v, i) => d.setUint32(4 * i, v));
+  d.setUint32(4, 36 + 2 * n, true); d.setUint32(16, 16, true); d.setUint16(20, 1, true); d.setUint16(22, 1, true);
+  d.setUint32(24, rate, true); d.setUint32(28, 2 * rate, true); d.setUint16(32, 2, true); d.setUint16(34, 16, true); d.setUint32(40, 2 * n, true);
+  for (let i = 0; i < n; i++) d.setInt16(44 + 2 * i, Math.max(-1, Math.min(1, ((left[a + i] ?? 0) + (right[a + i] ?? 0)) / 2)) * 32767, true);
+  return new Blob([d], {type: 'audio/wav'});
+}
+const listen = (buzzers, recording) => attempt(async () => {
+  stop();
+  audio ??= new AudioContext();
+  audio.resume();
+  await settled();
+  const song = cur;
+  if (recording && record?.id !== song.id) {
+    const r = await fetch('/songs/audio/' + song.id);
+    if (!r.ok) throw new Error('The music file is missing.');
+    record = {id: song.id, sound: await audio.decodeAudioData(await r.arrayBuffer())};
+  }
+  if (cur !== song) return;
+  stop();
+  const out = new GainNode(audio), nodes = [], t0 = audio.currentTime + 0.1;
+  out.connect(audio.destination);
+  if (buzzers) {
+    const hp = new BiquadFilterNode(audio, {type: 'highpass', frequency: 90, Q: 0.5}), lp = new BiquadFilterNode(audio, {type: 'lowpass', frequency: 6500, Q: 0.5});
+    hp.connect(lp).connect(out);
+    for (const v of song.voices) {
+      const o = new OscillatorNode(audio, {type: 'square'}), g = new GainNode(audio, {gain: 0});
+      for (const [a, b, p] of v) {
+        o.frequency.setValueAtTime(440 * 2 ** ((p - 69) / 12), t0 + a);
+        g.gain.setValueAtTime(0.07, t0 + a);
+        g.gain.setValueAtTime(0, t0 + b);
+      }
+      o.connect(g).connect(hp);
+      o.start(t0);
+      nodes.push(o);
+    }
+  }
+  if (recording) {
+    const [from, rate] = song.sync, g = new GainNode(audio, {gain: buzzers ? 0.45 : 0.8}), size = total() * rate;
+    g.connect(out);
+    if (buzzers && Math.abs(rate - 1) > 0.002) {     // the recording follows the buzzers, without changing its pitch
+      const el = new Audio(URL.createObjectURL(wav(record.sound, from, size)));
+      el.preservesPitch = true;
+      el.playbackRate = rate;
+      audio.createMediaElementSource(el).connect(g);
+      nodes.push({stop() { el.pause(); URL.revokeObjectURL(el.src); }});
+      setTimeout(() => el.play().catch(() => 0), 1000 * Math.max(0, t0 - audio.currentTime));
+    } else {
+      const b = new AudioBufferSourceNode(audio, {buffer: record.sound});
+      b.connect(g);
+      b.start(t0, from, size);
+      nodes.push(b);
+    }
+  }
+  const me = playing = {t0, out, nodes, end: total()};
+  $('stop').disabled = false;
+  (function tick() {
+    if (playing !== me) return;
+    if (audio.currentTime > t0 + me.end) return stop();
+    draw();
+    requestAnimationFrame(tick);
+  })();
+});
+$('hear').addEventListener('click', listen(true, false));
+$('orig').addEventListener('click', listen(false, true));
+$('both').addEventListener('click', listen(true, true));
+$('stop').addEventListener('click', stop);
+refresh();
+</script>
+</body>
+</html>

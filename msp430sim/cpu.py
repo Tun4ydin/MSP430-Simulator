@@ -1,4 +1,4 @@
-"""MSP430G2553 cekirdegi + cevre birimleri (GPIO, Timer_A, WDT, UART). GUI bagimliligi yok."""
+"""MSP430G2553 cekirdegi + cevre birimleri (GPIO, Timer0_A, Timer1_A, WDT, UART). GUI bagimliligi yok."""
 
 GIE, CPUOFF = 0x08, 0x10
 ACLK_DIV = 83      # kalibrasyon: MCLK 1 MHz / VLO ~12 kHz
@@ -43,10 +43,12 @@ def _symbols():
              UCMODE_0=0, UCMODE_1=2, UCMODE_2=4, UCMODE_3=6,
              UCSYNC=1, UC7BIT=0x10, UCMSB=0x20, UCPAR=0x40, UCPEN=0x80, UCSPB=0x08,
              UCMST=0x08, UCCKPH=0x80, UCCKPL=0x40, UCOS16=1,
-             # ADC10 / Timer1 / USCI_B sembolleri (derleme uyumlulugu; cevre birimi simule edilmez)
+             # Timer1_A; ADC10 / USCI_B sembolleri (derleme uyumlulugu; cevre birimi simule edilmez)
              ADC10CTL0=0x1B0, ADC10CTL1=0x1B2, ADC10MEM=0x1B4, ADC10AE0=0x4A,
              ADC10SC=1, ENC=2, ADC10ON=0x10, INCH_10=0xA000,
-             TA1CTL=0x180, TA1CCTL0=0x182, TA1CCR0=0x192, TA1R=0x190, TA1IV=0x11E,
+             TA1CTL=0x180, TA1CCTL0=0x182, TA1CCTL1=0x184, TA1CCTL2=0x186,
+             TA1R=0x190, TA1CCR0=0x192, TA1CCR1=0x194, TA1CCR2=0x196, TA1IV=0x11E,
+             UCBRS0=0x02, UCBRS1=0x04, UCBRS2=0x08, UCBRS_1=0x02, UCRXERR=0x04, UCPE=0x10, UCOE=0x20,
              UCB0CTL0=0x68, UCB0CTL1=0x69, UCB0BR0=0x6A, UCB0BR1=0x6B,
              UCB0RXBUF=0x6E, UCB0TXBUF=0x6F,
              # Flash denetleyici
@@ -154,9 +156,8 @@ class Periph:
 
 
 class Plain(Periph):
-    """Sadece saklanan register'lar (BCS, SEL2, UART yardimcilari)."""
-    DEFAULTS = {0x41: 0, 0x42: 0, 0x53: 4, 0x56: 0, 0x57: 0x87, 0x58: 0, 0x5D: 0, 0x5E: 0, 0x5F: 0,
-                0x60: 0, 0x64: 0, 0x65: 0}
+    """Sadece saklanan register'lar (BCS, UART yardimcilari)."""
+    DEFAULTS = {0x53: 4, 0x56: 0, 0x57: 0x87, 0x58: 0, 0x5D: 0, 0x5E: 0, 0x5F: 0, 0x64: 0, 0x65: 0}
 
     def __init__(self, mem):
         self.v = {}
@@ -169,63 +170,147 @@ class Plain(Periph):
 
 
 class Port(Periph):
-    def __init__(self, mem, base, vec, ext=0):
+    """rg: in(kullanilmaz) out dir ifg ies ie sel ren sel2"""
+
+    def __init__(self, mem, base, vec, ext=0, sel2=None, sel_reset=0):
         self.vec, self.ext0, self.ext = vec, ext, ext
         self.drv = ext             # disaridan surulen pinler; digerleri yuzer (PxREN ile pull-up/down)
-        self.rg = [0] * 8          # in(kullanilmaz) out dir ifg ies ie sel ren
+        self.sel_reset = sel_reset # P2SEL reset degeri 0xC0'dir: P2.6/P2.7 = XIN/XOUT
+        self.alt = {}              # bit -> (timer, kanal): PxSEL=1, PxSEL2=0 iken pini timer surer
+        self.tmask = self.tout = self.xmask = 0
+        self.listeners = []        # f(port, gecikme): pin/yon/islev degisti; gecikme = olaydan beri gecen cycle
+        self.rg = [0] * 9
+        self.rg[6] = sel_reset
         mem.reg8(base, lambda: self.pins(), lambda v: None)
         for i in range(1, 8):
             mem.reg8(base + i, lambda i=i: self.rg[i], lambda v, i=i: self._w(i, v))
+        if sel2:
+            mem.reg8(sel2, lambda: self.rg[8], lambda v: self._w(8, v))
+        self._func()
         self.old = self.pins()
 
+    def _func(self):
+        """PxSEL / PxSEL2: hangi pinler timer cikisi, hangileri kristal (XIN/XOUT)."""
+        sel, sel2 = self.rg[6], self.rg[8]
+        self.xmask = 0xC0 if self.sel_reset and sel & 0xC0 == 0xC0 else 0
+        self.tmask = self.tout = 0
+        for bit, (timer, ch) in self.alt.items():
+            m = 1 << bit
+            if sel & m and not sel2 & m and not self.xmask & m:
+                self.tmask |= m
+                self.tout |= m if timer.out[ch] else 0
+
+    def timer_out(self, timer, ch, level, late):
+        """Timer cikis birimi seviye degistirdi."""
+        for bit, src in self.alt.items():
+            m = 1 << bit
+            if src == (timer, ch) and self.tmask & m:
+                self.tout = self.tout | m if level else self.tout & ~m
+                self._upd()
+                for f in self.listeners:
+                    f(self, late)
+
     def pins(self):
-        pull = self.rg[7] & self.rg[1] & ~self.drv        # PxREN=1: PxOUT yonunde pull-up/down
-        inp = (self.ext & self.drv) | pull
-        return ((self.rg[1] & self.rg[2]) | (inp & ~self.rg[2])) & 0xFF
+        rg, ext = self.rg, self.ext & self.drv
+        d = rg[2] & ~self.xmask
+        out = (rg[1] & ~self.tmask) | (self.tout & self.tmask)
+        inp = ext | (rg[7] & rg[1] & ~self.drv)          # PxREN=1: PxOUT yonunde pull-up/down
+        return ((out & d) | (inp & ~d)) & ~self.xmask & 0xFF
 
     def _w(self, i, v):
         self.rg[i] = v
-        if i in (1, 2, 7):
+        if i in (6, 8):
+            self._func()
+        if i in (1, 2, 6, 7, 8):
             self._upd()
+            for f in self.listeners:
+                f(self, 0)
 
     def _upd(self):
         new = self.pins()
         ch = new ^ self.old
-        self.rg[3] |= (ch & new & ~self.rg[4]) | (ch & ~new & self.rg[4])
-        self.rg[3] &= 0xFF
-        self.old = new
+        if ch:
+            self.rg[3] |= (ch & new & ~self.rg[4]) | (ch & ~new & self.rg[4])
+            self.rg[3] &= 0xFF
+            self.old = new
 
     def set_input(self, bit, level):
         """level 0/1 = pini surer, None = birakir (yuzer; PxREN varsa pull-up/down)."""
         self.drv = self.drv & ~(1 << bit) if level is None else self.drv | 1 << bit
-        self.ext =(self.ext | 1 << bit) if level else (self.ext & ~(1 << bit))
+        self.ext = (self.ext | 1 << bit) if level else (self.ext & ~(1 << bit))
         self._upd()
 
     def reset(self):
-        self.rg = [0] * 8
+        self.rg = [0] * 9
+        self.rg[6] = self.sel_reset
+        self._func()
         self.old = self.pins()
+        for f in self.listeners:
+            f(self, 0)
 
     def pending(self):
         return (self.vec,) if self.rg[3] & self.rg[5] else ()
 
 
 class TimerA(Periph):
-    def __init__(self, mem):
-        mem.reg16(0x160, lambda: self.ctl, self._w_ctl)
-        mem.reg16(0x170, lambda: self.tar, lambda v: setattr(self, 'tar', v))
+    """Timer0_A3 (0x160) veya Timer1_A3 (0x180); cikis birimleri (OUTMOD) dahil, capture yok."""
+
+    def __init__(self, mem, base=0x160, iv=0x12E, vec0=0xFFF2):
+        self.vec0, self.vec1 = vec0, vec0 - 2
+        self.on_out = None                   # f(timer, kanal, seviye, gecikme)
+        self.out = [0, 0, 0]
+        mem.reg16(base, lambda: self.ctl, self._w_ctl)
+        mem.reg16(base + 0x10, lambda: self.tar, self._w_tar)
         for i in range(3):
-            mem.reg16(0x162 + 2 * i, lambda i=i: self.cctl[i], lambda v, i=i: self.cctl.__setitem__(i, v))
-            mem.reg16(0x172 + 2 * i, lambda i=i: self.ccr[i], lambda v, i=i: self.ccr.__setitem__(i, v))
-        mem.reg16(0x12E, lambda: self._taiv(True), lambda v: self._taiv(True), lambda: self._taiv(False))
+            mem.reg16(base + 2 + 2 * i, lambda i=i: self.cctl[i], lambda v, i=i: self._w_cctl(i, v))
+            mem.reg16(base + 0x12 + 2 * i, lambda i=i: self.ccr[i], lambda v, i=i: self._w_ccr(i, v))
+        mem.reg16(iv, lambda: self._taiv(True), lambda v: self._taiv(True), lambda: self._taiv(False))
         self.reset()
 
     def reset(self):
         self.ctl, self.cctl, self.ccr, self.tar, self.acc, self.d = 0, [0] * 3, [0] * 3, 0, 0, 1
+        self.per = 0                         # bir timer tick'i kac cycle (0 = duruyor)
+        self.left = 1                        # bir sonraki olaya kalan tick
+        for i in range(3):
+            self._set_out(i, 0, 0)
 
     def _w_ctl(self, v):
         if v & 4:
             self.tar, self.acc, self.d = 0, 0, 1
         self.ctl = v & ~4
+        self.per = self._per()
+        self.left = self._dist()
+
+    def _w_tar(self, v):
+        self.tar = v
+        self.left = self._dist()
+
+    def _w_ccr(self, i, v):
+        self.ccr[i] = v
+        self.left = self._dist()
+
+    def _w_cctl(self, i, v):
+        self.cctl[i] = v
+        if not v & 0xE0:                     # OUTMOD_0: cikis = OUT biti
+            self._set_out(i, v >> 2 & 1, 0)
+
+    def _set_out(self, i, level, late):
+        if self.out[i] != level:
+            self.out[i] = level
+            if self.on_out:
+                self.on_out(self, i, level, late)
+
+    def _equ(self, i, late):
+        """TAR = CCRi: bayrak + cikis birimi."""
+        self.cctl[i] |= 1
+        mode = self.cctl[i] >> 5 & 7
+        if mode:
+            self._set_out(i, 1 if mode in (1, 3) else 0 if mode in (5, 7) else self.out[i] ^ 1, late)
+        if i == 0:                           # EQU0: PWM modlari
+            for k in (1, 2):
+                m = self.cctl[k] >> 5 & 7
+                if m in (2, 3, 6, 7):
+                    self._set_out(k, 1 if m >= 6 else 0, late)
 
     def _taiv(self, clear):
         for i, val in ((1, 2), (2, 4)):
@@ -240,15 +325,16 @@ class TimerA(Periph):
         return 0
 
     def pending(self):
-        out = []
-        if self.cctl[0] & 0x11 == 0x11:
-            out.append(0xFFF2)
-        if self.cctl[1] & 0x11 == 0x11 or self.cctl[2] & 0x11 == 0x11 or self.ctl & 3 == 3:
-            out.append(0xFFF0)
+        c0, c1, c2 = self.cctl
+        out = ()
+        if c0 & 0x11 == 0x11:
+            out = (self.vec0,)
+        if c1 & 0x11 == 0x11 or c2 & 0x11 == 0x11 or self.ctl & 3 == 3:
+            out += (self.vec1,)
         return out
 
     def ack(self, vec):
-        if vec == 0xFFF2:
+        if vec == self.vec0:
             self.cctl[0] &= ~1
 
     def _per(self):
@@ -258,16 +344,19 @@ class TimerA(Periph):
         return (ACLK_DIV if src == 1 else 1) << ((self.ctl >> 6) & 3)
 
     def tick(self, n):
-        per = self._per()
+        per = self.per
         if per:
-            self.acc += n
-            t, self.acc = divmod(self.acc, per)
-            if t:
+            t = self.acc + n
+            if per > 1:
+                t, self.acc = divmod(t, per)
+            if t < self.left:                # bu aralikta olay yok: sadece say
+                self.tar += t
+                self.left -= t
+            else:
                 self._count(t)
 
     def next_event(self):
-        per = self._per()
-        return self._dist() * per - self.acc if per else None
+        return self.left * self.per - self.acc if self.per else None
 
     def _dist(self):
         """Bir sonraki bayragin (alt sinir) kac tick sonra set olabilecegi (>=1)."""
@@ -285,10 +374,11 @@ class TimerA(Periph):
         while t > 0:
             k = min(t, self._dist())
             self.tar = (self.tar + k - 1) & 0xFFFF
-            self._tick1()
             t -= k
+            self._tick1(t * self.per + self.acc)
+        self.left = self._dist()
 
-    def _tick1(self):
+    def _tick1(self, late):
         mc, t, c0 = (self.ctl >> 4) & 3, self.tar, self.ccr[0]
         if mc == 1:
             if t >= c0:
@@ -313,7 +403,7 @@ class TimerA(Periph):
         self.tar = t
         for i in range(3):
             if t == self.ccr[i]:
-                self.cctl[i] |= 1
+                self._equ(i, late)
 
 
 class WDT(Periph):
@@ -365,6 +455,8 @@ class UART(Periph):
     def __init__(self, mem):
         self.out = bytearray()     # GUI bosaltir
         self.log = mem.log
+        self.on_tx = None          # f(bayt): baska bir MCU'ya bagliyken
+        mem.reg8(0x60, lambda: self.ctl0, lambda v: setattr(self, 'ctl0', v))
         mem.reg8(0x01, lambda: self.ie2, lambda v: setattr(self, 'ie2', v))
         mem.reg8(0x03, lambda: self.ifg2, lambda v: setattr(self, 'ifg2', v))
         mem.reg8(0x61, lambda: self.ctl1, lambda v: setattr(self, 'ctl1', v))
@@ -376,6 +468,10 @@ class UART(Periph):
 
     def reset(self):
         self.ie2, self.ifg2, self.ctl1, self.br, self.rxbuf, self.txbuf, self.tx = 0, 0x0A, 1, 0, 0, 0, 0
+        self.ctl0 = 0
+
+    def frame_cycles(self):
+        return max(self.br * (UART_BITS + (self.ctl0 >> 7 & 1)), 20)       # UCPEN: +1 parite biti
 
     def _rx(self):
         self.ifg2 &= ~1
@@ -388,7 +484,9 @@ class UART(Periph):
         self.txbuf = v
         self.out.append(v)
         self.ifg2 &= ~2
-        self.tx = max(self.br * UART_BITS, 20)
+        self.tx = self.frame_cycles()
+        if self.on_tx:
+            self.on_tx(v)
 
     def receive(self, v):
         self.rxbuf = v & 0xFF
@@ -406,11 +504,7 @@ class UART(Periph):
 
     def pending(self):
         p = self.ie2 & self.ifg2
-        return [v for bit, v in ((1, 0xFFEE), (2, 0xFFEC)) if p & bit]
-
-    def ack(self, vec):
-        if vec == 0xFFEC:
-            self.ifg2 &= ~2
+        return [v for bit, v in ((1, 0xFFEE), (2, 0xFFEC)) if p & bit] if p else ()
 
 
 # Format I cycle tablosu: kaynak kategorisi -> (dst reg, dst PC, dst bellek)
@@ -424,13 +518,20 @@ class MSP430:
         self.log = []
         self.mem = Mem(self.log)
         m = self.mem
-        self.p1 = Port(m, 0x20, 0xFFE4, ext=0x08)   # P1.3: LaunchPad S1 butonu (G2ET), harici 47k pull-up
-        self.p2 = Port(m, 0x28, 0xFFE6)
+        self.p1 = Port(m, 0x20, 0xFFE4, ext=0x08, sel2=0x41)   # P1.3: LaunchPad S1 butonu (G2ET), harici 47k pull-up
+        self.p2 = Port(m, 0x28, 0xFFE6, sel2=0x42, sel_reset=0xC0)
         self.ta = TimerA(m)
+        self.ta1 = TimerA(m, 0x180, 0x11E, 0xFFFA)
+        t0, t1 = self.ta, self.ta1                  # G2553 (20 pin) timer cikis pinleri
+        self.p1.alt = {1: (t0, 0), 2: (t0, 1), 5: (t0, 0), 6: (t0, 1)}
+        self.p2.alt = {0: (t1, 0), 1: (t1, 1), 2: (t1, 1), 3: (t1, 0), 4: (t1, 2), 5: (t1, 2), 6: (t0, 1)}
+        for t in (t0, t1):
+            t.on_out = self._timer_out
         self.wdt = WDT(m, self)
         self.uart = UART(m)
         self.plain = Plain(m)
-        self.periphs = [self.p1, self.p2, self.ta, self.wdt, self.uart, self.plain]
+        self.periphs = [self.p1, self.p2, self.ta, self.ta1, self.wdt, self.uart, self.plain]
+        self.irq_src = self.periphs[:-1]
         self.image = {}
         self.r = [0] * 16
         self.cycles = self.icount = 0
@@ -467,11 +568,17 @@ class MSP430:
     def peek(self, a):
         return self.mem.rb(a & 0xFFFF, peek=True)
 
+    def _timer_out(self, timer, ch, level, late):
+        self.p1.timer_out(timer, ch, level, late)
+        self.p2.timer_out(timer, ch, level, late)
+
     # --- zaman ---
     def tick(self, n):
         self.cycles += n
-        for p in (self.ta, self.wdt, self.uart):
-            p.tick(n)
+        self.ta.tick(n)
+        self.ta1.tick(n)
+        self.wdt.tick(n)
+        self.uart.tick(n)
 
     # --- operand erisimi: (tur, deger) tur 0=sabit 1=register 2=bellek ---
     def _fetch(self):
@@ -632,7 +739,7 @@ class MSP430:
 
     def _irq(self):
         best, owner = 0, None
-        for p in self.periphs:
+        for p in self.irq_src:
             for v in p.pending():
                 if v > best:
                     best, owner = v, p

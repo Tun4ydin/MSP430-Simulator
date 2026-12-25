@@ -18,3 +18,10 @@ dist/
 
 # Graphify cache
 graphify-out/cache/
+
+# Songs page: own music, downloads and backups stay on the own computer
+song_tool/library/
+song_tool/backups/
+song_tool/notes.db
+song_tool/notes.part
+song_tool/.uv/

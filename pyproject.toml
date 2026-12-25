@@ -23,6 +23,9 @@ classifiers = [
 [project.scripts]
 msp430sim = "msp430sim.__main__:entry_point"
 
+[tool.setuptools.package-data]
+msp430sim = ["*.html", "*.js", "vendor/three/*", "examples/*.asm"]
+
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["msp430sim*"]

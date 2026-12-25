@@ -14,6 +14,8 @@ Kullanim:
   python3 run.py <dosya.asm>            Belirtilen assembly dosyasini acarak GUI'yi baslatir
   python3 run.py --cli <dosya.asm>      Terminalde calistirir (GUI gerektirmez)
   python3 run.py --assemble <dosya.asm> Assembly kodunu derler ve sonucu gosterir
+  python3 run.py --instrument [dosya.asm]
+                                        CENG 329 sekiz tuslu enstrumani (tarayicida acilir)
   python3 run.py --help                 Bu yardim mesajini gosterir
 
 Secenekler:
@@ -64,6 +66,10 @@ def run_cli(args=None):
 
     if '-h' in args or '--help' in args:
         return 0, HELP_TEXT
+
+    if args[0] == '--instrument':
+        from .instrument_server import serve
+        return serve([a for a in args[1:] if a != '--no-open'], open_page='--no-open' not in args)
 
     cycles = 100000
     if '--cycles' in args:

@@ -1,0 +1,567 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Eight-key musical instrument simulator</title>
+<style>
+:root{
+  --bench:#c8d0d2; --ink:#1d2629; --ink2:#4b595d; --line:#a5b1b4; --panel:#dde3e4;
+  --pcb:#94232a; --pcb-edge:#6d161c; --silk:#fbeeee; --silk2:#f0c4c4;
+  --key:#fbfaf7; --key-down:#d9d5cb; --key-edge:#4c1014;
+  --off:#5b1a1e; --green:#8dff6a; --red:#ff6a5c; --yellow:#ffd84a;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  --sans:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+}
+*{box-sizing:border-box}
+html{background:var(--bench);color:var(--ink);font:15px/1.45 var(--sans)}
+body{margin:0 auto;max-width:1500px;padding:20px 20px 28px;user-select:none;-webkit-user-select:none}
+header{display:flex;flex-wrap:wrap;align-items:center;gap:10px 18px;margin-bottom:16px}
+h1{font-size:19px;margin:0;font-weight:650;letter-spacing:-.01em;margin-right:auto}
+h2{font:600 13px/1.2 var(--mono);margin:0;color:var(--silk)}
+button{font:inherit;color:inherit;cursor:pointer;touch-action:none}
+:focus-visible{outline:3px solid #14566b;outline-offset:2px}
+.tool{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:6px 12px;touch-action:auto}
+.tool:hover{background:#eaeeee}
+label.vol{display:flex;align-items:center;gap:8px;color:var(--ink2)}
+input[type=range]{width:88px;accent-color:var(--pcb)}
+
+.tabs{display:flex;border:1px solid var(--line);border-radius:6px;overflow:hidden;background:var(--panel)}
+.tabs button{border:0;background:none;padding:6px 12px}
+.tabs button+button{border-left:1px solid var(--line)}
+.tabs button:disabled{color:#8b979a;cursor:default}
+.tabs button:hover:enabled{background:#eaeeee}
+.tabs [aria-pressed=true]{background:var(--ink);color:#fff}
+#stage{position:relative;height:min(68vh,760px);min-height:380px;border-radius:10px;overflow:hidden;background:#6d7d83}
+#scene{position:absolute;inset:0}
+#stage canvas{position:absolute;inset:0;width:100%;height:100%;background:none;border-radius:0;outline:none;touch-action:none}
+#views{position:absolute;right:10px;top:10px}
+#info{position:absolute;left:10px;bottom:10px;max-width:calc(100% - 20px);background:rgba(24,32,35,.86);color:#f3f6f6;border-radius:6px;padding:7px 11px;font-size:14px;pointer-events:none}
+#info:empty{display:none}
+#stage .loading{position:absolute;inset:0;display:grid;place-items:center;color:#f3f6f6}
+[hidden]{display:none!important}
+details{margin-top:14px;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:10px 14px;user-select:text;-webkit-user-select:text}
+summary{cursor:pointer;font-weight:600}
+details p{margin:8px 0;max-width:85ch}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;margin-top:8px;font-variant-numeric:tabular-nums}
+th{text-align:left;font-weight:600;color:var(--ink2);font-size:13px}
+th,td{padding:5px 14px 5px 0;border-bottom:1px solid var(--line);vertical-align:top}
+tbody tr{cursor:pointer}
+tbody tr:hover{background:#eaeeee}
+tbody tr.on{background:#fff}
+.swatch{display:inline-block;width:26px;height:9px;border-radius:5px;border:1px solid #00000040;vertical-align:middle}
+.board{background:var(--pcb);border-radius:10px;box-shadow:0 3px 0 var(--pcb-edge);padding:14px;color:var(--silk);min-width:0}
+.top{display:flex;align-items:center;gap:12px;min-height:58px;margin-bottom:12px}
+.top h2{margin-right:auto}
+.top h2 small{display:block;font-weight:400;color:var(--silk2);margin-top:4px}
+.cap{display:flex;flex-direction:column;align-items:center;gap:5px;font:11px/1 var(--mono);color:var(--silk)}
+.push{width:44px;height:32px;border-radius:6px;border:0;background:#23282a;color:#fff;box-shadow:0 3px 0 #0c0f10;font:600 12px var(--mono)}
+.push.down{transform:translateY(3px);box-shadow:none}
+.push.rst{width:34px;background:#5d6b70;box-shadow:0 3px 0 #333d40}
+.led{width:14px;height:14px;border-radius:50%;background:var(--off);position:relative;--v:0;--c:var(--green)}
+.led::after{content:"";position:absolute;inset:0;border-radius:50%;background:var(--c);opacity:var(--v);box-shadow:0 0 14px 3px var(--c)}
+.led.rec{--c:var(--red)} .led.play{--c:var(--yellow)}
+.keys{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:6px}
+.lane{display:flex;flex-direction:column;align-items:center;gap:9px}
+.key{width:100%;height:190px;border:0;border-radius:4px 4px 9px 9px;background:var(--key);color:var(--ink);
+  box-shadow:0 5px 0 var(--key-edge);display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:8px;padding:0 0 12px}
+.key b{font-size:17px;font-weight:650}
+.key kbd{font:600 12px/1 var(--mono);border:1px solid #b9b4a8;border-radius:4px;padding:4px 6px;color:#5a564c;background:#f1eee6}
+.key.down{background:var(--key-down);transform:translateY(4px);box-shadow:0 1px 0 var(--key-edge)}
+.key.latched kbd{background:var(--ink);color:#fff;border-color:var(--ink)}
+.pin{font:10px/1 var(--mono);color:var(--silk2)}
+
+.bench{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:10px;margin-top:14px}
+.meter{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px 14px;min-width:0}
+.meter h3{font-size:13px;font-weight:600;margin:0 0 8px;color:var(--ink2)}
+.meter p{margin:6px 0 0;font-variant-numeric:tabular-nums}
+canvas{display:block;width:100%;height:112px;background:#203036;border-radius:5px}
+.bar{height:12px;border-radius:6px;background:#b9c4c6;overflow:hidden}
+.bar i{display:block;height:100%;width:0;background:var(--pcb)}
+#error{white-space:pre-wrap;font:13px/1.5 var(--mono);background:#fff3f1;border:1px solid #c5483d;color:#7c1c14;border-radius:8px;padding:10px 14px;margin:0 0 12px}
+#error:empty{display:none}
+#hint{margin:14px 0 0;color:var(--ink2);max-width:75ch}
+@media (max-width:900px){.bench{grid-template-columns:1fr}.key{height:130px}}
+@media (max-width:640px){.top{flex-wrap:wrap}.top h2{flex-basis:100%}#songs{flex-wrap:wrap}}
+#songs{order:9;flex-basis:100%}#view.building{display:grid;grid-template-columns:minmax(0,1fr) 400px;gap:14px}
+#legend{position:absolute;left:10px;top:10px;background:rgba(24,32,35,.86);color:#f3f6f6;border-radius:6px;padding:6px 11px;font-size:13px;pointer-events:none}
+#legend i{display:inline-block;width:14px;height:5px;border-radius:3px;margin:0 4px 2px 7px}
+#guide{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px;display:flex;flex-direction:column;gap:12px;height:min(68vh,760px);min-height:380px;user-select:text;-webkit-user-select:text}
+#view.building #stage,#view.building #guide{height:min(82vh,860px)}
+#guide .row{display:flex;gap:10px}
+#step{flex:1;min-width:0;font:inherit;font-weight:600;color:inherit;padding:7px 10px;border:1px solid var(--line);border-radius:6px;background:#eef1f1}
+#guide .bar{flex:none;height:6px}
+#page{overflow-y:auto;flex:1;min-height:0}
+#page p{margin:0 0 9px}
+#page ol,#page ul{list-style:none;margin:0 0 10px;padding:0}
+#page li button{display:flex;gap:9px;width:100%;text-align:left;border:0;background:none;padding:6px 8px;border-radius:6px}
+#page li button:hover{background:#eaeeee}
+#page li button::before{content:"";flex:none;width:17px;height:17px;margin-top:2px;border-radius:50%;border:2px solid #8b979a}
+#page li.done button::before{border-color:#3c7a45;background:#3c7a45 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 6.3l2.3 2.4 4.7-5' fill='none' stroke='%23fff' stroke-width='1.8'/%3E%3C/svg%3E") center/12px}
+#page li.now>button{font-weight:650}
+#page li.now{background:#fff;border-radius:8px;padding-bottom:10px;margin:4px 0}
+#page .more{padding:0 10px 0 34px}
+#page dl{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin:0 0 6px}
+#page dt{color:var(--ink2)}#page dd{margin:0;font-weight:600}
+#page .plus dt:first-of-type{color:#c2281b;font-weight:600}#page .plus dt:last-of-type{color:#1e62c8;font-weight:600}
+#page .note{color:var(--ink2);font-size:14px;margin:0}
+#page svg{display:block;width:100%;max-width:330px;margin:6px 0 10px}
+#page .more svg{max-width:220px}
+#page .test{background:#e2efe0;border-radius:8px;padding:10px 12px}
+#page .wrong{margin:8px 0 0;padding-left:18px;list-style:disc}
+#page label{display:flex;gap:9px;padding:4px 0}
+#page h3{font-size:15px;margin:0 0 5px}
+.foot{justify-content:space-between}
+.next{background:var(--pcb);border-color:var(--pcb);color:#fff;flex:1}.next:hover:enabled{background:#a92a32}
+.foot button:disabled{opacity:.45;cursor:default}
+@media (max-width:1000px){#view.building{grid-template-columns:minmax(0,1fr)}#view.building #stage{height:46vh;min-height:300px}#view.building #guide{height:auto}}
+@media (max-width:760px){#legend{top:auto;bottom:10px}}
+#songs span{padding:6px 0 6px 10px}#songs button{padding:6px 10px;flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#songs #stopsong{flex:none}
+a.tool{color:inherit;text-decoration:none}
+</style>
+<script type="importmap">{"imports": {"three": "/three.module.js"}}</script>
+</head>
+<body>
+<header>
+  <h1>Eight-key musical instrument</h1>
+  <div class="tabs" role="group" aria-label="Main view">
+    <button id="tab3d" aria-pressed="true">3D circuit</button><button id="tabkeys" aria-pressed="false">Simple keys</button><button id="tabbuild" aria-pressed="false">Build it</button>
+  </div>
+  <div class="tabs" id="songs" role="group" aria-label="Built-in songs">
+    <span aria-hidden="true">♪</span>
+    <button id="stopsong" disabled title="Same as pressing PLAY">Stop</button>
+  </div>
+  <label class="vol">Vol. <input id="vol" type="range" min="0" max="100" value="35"></label>
+  <a class="tool" href="/songs" id="choose" title="Convert music files and choose the 8 songs">Songs</a>
+  <button class="tool" id="power" title="Assembles firmware/instrument.asm again and restarts it">Reload</button>
+</header>
+<div id="error" role="alert"></div>
+
+<div id="view">
+<div id="stage" aria-label="3D view of the breadboard circuit">
+  <div id="scene"><div class="loading">Building the 3D circuit</div></div>
+  <div class="tabs" id="views" role="group" aria-label="Camera">
+    <button data-view="all">Whole circuit</button><button data-view="top">From above</button><button data-view="low">Keys</button><button data-view="high">Controls and buzzers</button>
+  </div>
+  <div id="info" role="status"></div>
+  <div id="legend">LED legs: <i style="background:#ff5a48"></i>long (+) <i style="background:#3f8cff"></i>short (−)</div>
+</div>
+<section id="guide" aria-label="Building steps" hidden>
+  <div class="row"><select id="step" aria-label="Building step"></select></div>
+  <div class="bar"><i id="done"></i></div>
+  <div id="page"></div>
+  <div class="row foot"><button class="tool" id="prev">Back</button><button class="tool next" id="next">Next</button></div>
+</section>
+</div>
+<main hidden>
+  <section class="board">
+    <div class="top">
+      <h2>MSP430G2553</h2>
+      <div class="cap"><span class="led" id="m0"></span>FREE</div>
+      <div class="cap"><span class="led rec" id="m1"></span>REC</div>
+      <div class="cap"><span class="led play" id="m2"></span>PLAY</div>
+      <div class="cap"><button class="push" data-btn="rec">1</button>REC</div>
+      <div class="cap"><button class="push" data-btn="play">2</button>PLAY</div>
+      <div class="cap"><button class="push" data-btn="game">3</button>GAME</div>
+      <div class="cap"><button class="push rst" id="rst" aria-label="Reset"></button>RST</div>
+    </div>
+    <div class="keys" id="keys"></div>
+  </section>
+</main>
+
+<section class="bench">
+  <div class="meter"><h3>Voltage on the two buzzers (P2.1 and P2.4)</h3><canvas id="scope"></canvas>
+    <p id="voices">Both buzzers silent</p></div>
+  <div class="meter"><h3>Recording memory</h3><div class="bar"><i id="fill"></i></div>
+    <p id="mem">Waiting for the simulator</p><p id="mode"></p></div>
+</section>
+<details id="wiring"><summary>Wiring list for the breadboards</summary>
+  <p id="partlist"></p>
+  <div class="scroll"><table><thead><tr><th></th><th>From</th><th>To</th><th>Purpose</th></tr></thead><tbody id="wirelist"></tbody></table></div>
+</details>
+<p id="hint">Click the page once to turn the sound on. Play with A S D F G H J K or click the keys. 1 is REC, 2 is PLAY and 3 is GAME. Hold 2 and press any key from A to K for a built-in song. The Songs button at the top is for choosing other songs, also from MP3 files. For the game press 3, choose a song with the same keys, then press each key when its LED lights: one point per hit. Shift-click keeps a key held. In the 3D view, drag to turn, right-drag to move and scroll to zoom. The Build it tab shows how to build the circuit step by step. Point at any part to see where it is connected, and click a wire to show only that connection.</p>
+
+<script>
+const RATE = __RATE__;
+const NAMES = ['Do','Re','Mi','Fa','Sol','La','Si','Do'];
+const CODES = ['KeyA','KeyS','KeyD','KeyF','KeyG','KeyH','KeyJ','KeyK'];
+const PINS = ['P1.0','P1.1','P1.2','P2.3','P1.4','P1.5','P1.6','P1.7'];
+const keyName = i => CODES[i].slice(3);
+const LEDS = 11;                                         // 8 notes, FREE, REC, PLAY; one more byte for the buzzers
+const HALF_STEPS = ['Do','Do♯','Re','Re♯','Mi','Fa','Fa♯','Sol','Sol♯','La','La♯','Si'];
+const BUTTONS = {Digit1:'rec', Digit2:'play', Digit3:'game'};
+const MODES = {0:'Free Play', 2:'Record', 4:'Playback', 6:'Follow the Lights', 8:'Song'};
+const $ = id => document.getElementById(id);
+
+// ---- keys
+const keys = [], leds = [];
+NAMES.forEach((name, i) => {
+  const lane = document.createElement('div');
+  lane.className = 'lane';
+  lane.innerHTML = `<span class="led"></span><button class="key" aria-label="Key ${i + 1}, ${name}"><b>${name}</b><kbd>${keyName(i)}</kbd></button><span class="pin">${PINS[i]}</span>`;
+  $('keys').append(lane);
+  leds.push(lane.children[0]);
+  keys.push(lane.children[1]);
+});
+leds.push($('m0'), $('m1'), $('m2'));
+
+let ws = null, view3d = null;
+const send = m => ws && ws.readyState === 1 && ws.send(JSON.stringify(m));
+const sources = NAMES.map(() => new Set());   // who holds each key: keyboard, mouse, latch
+function hold(i, who, down) {
+  const s = sources[i], before = s.size;
+  down ? s.add(who) : s.delete(who);
+  if (!before !== !s.size) send({t: 'key', i, d: s.size ? 1 : 0});
+  keys[i].classList.toggle('down', s.size > 0);
+  keys[i].classList.toggle('latched', s.has('latch'));
+  view3d?.key(i, s.size > 0);
+}
+function press(name, down) {
+  send({t: 'button', n: name, d: down ? 1 : 0});
+  document.querySelector(`[data-btn=${name}]`).classList.toggle('down', down);
+  view3d?.button(name, down);
+}
+function releaseAll() {
+  for (let i = 0; i < NAMES.length; i++) for (const w of [...sources[i]]) hold(i, w, false);
+  for (const n of Object.values(BUTTONS)) press(n, false);
+}
+
+function pointerKey(i, e, down) {                        // returns true when the key follows the finger
+  if (!down) return hold(i, 'p' + e.pointerId, false);
+  startSound();
+  if (sources[i].has('latch')) return hold(i, 'latch', false);
+  if (e.shiftKey) return hold(i, 'latch', true);
+  hold(i, 'p' + e.pointerId, true);
+  return true;
+}
+keys.forEach((el, i) => {
+  el.addEventListener('pointerdown', e => { if (!e.button && pointerKey(i, e, true)) el.setPointerCapture(e.pointerId); });
+  for (const t of ['pointerup', 'pointercancel', 'lostpointercapture'])
+    el.addEventListener(t, e => hold(i, 'p' + e.pointerId, false));
+});
+document.querySelectorAll('[data-btn]').forEach(el => {
+  el.addEventListener('pointerdown', e => { startSound(); el.setPointerCapture(e.pointerId); press(el.dataset.btn, true); });
+  for (const t of ['pointerup', 'pointercancel']) el.addEventListener(t, () => press(el.dataset.btn, false));
+});
+$('rst').addEventListener('click', () => send({t: 'rst'}));
+addEventListener('keydown', e => {
+  if (e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
+  const i = CODES.indexOf(e.code);
+  if (i >= 0) { startSound(); hold(i, 'kbd', true); e.preventDefault(); }
+  else if (BUTTONS[e.code]) { startSound(); press(BUTTONS[e.code], true); e.preventDefault(); }
+});
+addEventListener('keyup', e => {
+  const i = CODES.indexOf(e.code);
+  if (i >= 0) hold(i, 'kbd', false);
+  else if (BUTTONS[e.code]) press(BUTTONS[e.code], false);
+});
+// ---- songs: the page holds PLAY and presses one of the 8 keys, like a player would; PLAY alone stops a song
+const wait = ms => new Promise(r => setTimeout(r, ms));
+let mode = 0, busy = false, picking = false;
+async function song(k) {
+  if (busy) return;
+  busy = true;
+  startSound();
+  releaseAll();
+  await wait(60);
+  const chosen = picking;                                  // in the game the key alone chooses the song
+  if (!chosen) { press('play', true); await wait(90); }
+  if (k >= 0) { hold(k, 'song', true); await wait(90); hold(k, 'song', false); }
+  if (!chosen) press('play', false);
+  busy = false;
+}
+let songNames = '';
+function showSongs(names) {                                // names come from the firmware file: "Name  (who made it)"
+  if (songNames === names.join('\n')) return;
+  songNames = names.join('\n');
+  document.querySelectorAll('[data-song]').forEach(b => b.remove());
+  names.forEach((name, i) => {
+    if (!name) return;
+    const b = document.createElement('button');
+    b.dataset.song = i;
+    b.textContent = name.split('  (')[0];
+    b.title = `${name}. Same as holding PLAY and pressing ${i === 7 ? 'the high Do' : NAMES[i]}`;
+    b.addEventListener('click', () => { song(i); b.blur(); });
+    $('stopsong').before(b);
+  });
+}
+$('stopsong').addEventListener('click', () => { if (mode === 8) song(-1); $('stopsong').blur(); });
+addEventListener('blur', releaseAll);
+addEventListener('contextmenu', e => e.target.closest('.board') && e.preventDefault());
+$('power').addEventListener('click', () => { releaseAll(); send({t: 'power'}); $('power').blur(); });
+
+// ---- sound: the page plays exactly the voltages that the simulated chip puts on the two buzzers
+const WORKLET = `registerProcessor('buzzer', class extends AudioWorkletProcessor {
+  constructor() { super(); this.b = new Float32Array(65536); this.w = 0; this.r = 0; this.on = false; this.avg = 0; this.last = 0;
+    this.port.onmessage = e => { for (let i = 0; i < e.data.length; i += 2) this.b[this.w++ & 65535] = (e.data[i] + e.data[i + 1]) / 32768; }; }
+  process(_, out) {
+    const o = out[0][0], goal = ${RATE} * 0.045;
+    let have = this.w - this.r;
+    if (have > ${RATE} * 0.16) { this.r = this.w - goal; have = goal; }
+    if (!this.on && have >= goal) { this.on = true; this.avg = have; }
+    this.avg += (have - this.avg) * 0.02;
+    const step = ${RATE} / sampleRate * (1 + Math.max(-0.003, Math.min(0.003, (this.avg - goal) / goal * 0.01)));
+    for (let i = 0; i < o.length; i++) {
+      if (this.on && this.w - this.r > 2) {
+        const k = Math.floor(this.r), f = this.r - k;
+        this.last = this.b[k & 65535] * (1 - f) + this.b[(k + 1) & 65535] * f;
+        this.r += step;
+      } else { this.on = false; this.last *= 0.99; }
+      o[i] = this.last;
+    }
+    return true;
+  }
+});`;
+let audio = null, node = null, gain = null;
+async function startSound() {
+  if (audio) { if (audio.state !== 'running') audio.resume(); return; }
+  try {
+    audio = new AudioContext({latencyHint: 'interactive'});
+    await audio.audioWorklet.addModule(URL.createObjectURL(new Blob([WORKLET], {type: 'text/javascript'})));
+    const n = new AudioWorkletNode(audio, 'buzzer', {numberOfInputs: 0, outputChannelCount: [1]});
+    const hp = new BiquadFilterNode(audio, {type: 'highpass', frequency: 90, Q: 0.5});
+    const lp = new BiquadFilterNode(audio, {type: 'lowpass', frequency: 6500, Q: 0.5});
+    gain = new GainNode(audio, {gain: $('vol').value / 100});
+    n.connect(hp).connect(lp).connect(gain).connect(audio.destination);
+    node = n;
+    audio.resume();
+  } catch (err) { showError('No sound: ' + err.message); }
+}
+addEventListener('pointerdown', startSound, {capture: true});
+$('vol').addEventListener('input', e => { if (gain) gain.gain.value = e.target.value / 100; });
+
+// ---- picture
+const cv = $('scope'), wave = [0, 1].map(() => new Int16Array(RATE / 25));    // last 40 ms of each buzzer
+let led = new Uint8Array(LEDS + 1), dirty = true;
+function draw() {
+  requestAnimationFrame(draw);
+  if (!dirty) return;
+  dirty = false;
+  view3d?.leds(led);
+  leds.forEach((el, i) => el.style.setProperty('--v', (led[i] / 255).toFixed(2)));
+  const dpr = devicePixelRatio || 1, w = cv.clientWidth * dpr | 0, h = cv.clientHeight * dpr | 0;
+  if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+  const g = cv.getContext('2d');
+  g.clearRect(0, 0, w, h);
+  wave.forEach((v, k) => {                                       // buzzer 1 above, buzzer 2 below
+    const zero = h * (0.44 + 0.48 * k), n = v.length / 2;        // show 20 ms, started at a rising edge
+    let s = 0;
+    while (s < n && !(v[s] < 5000 && v[s + 1] >= 5000)) s++;
+    if (s === n) s = 0;
+    g.fillStyle = '#9fb3b9'; g.font = `${11 * dpr}px system-ui, sans-serif`; g.textBaseline = 'middle';
+    g.fillText(`${k + 1}`, 6 * dpr, zero - h * 0.16);
+    g.strokeStyle = ['#8dff6a', '#6fd3ff'][k]; g.lineWidth = 1.6 * dpr;
+    g.beginPath();
+    for (let i = 0; i < n; i++) g.lineTo(20 * dpr + i / (n - 1) * (w - 26 * dpr), zero - v[s + i] / 11000 * h * 0.33);
+    g.stroke();
+  });
+}
+requestAnimationFrame(draw);
+
+function voiceText(k, hz) {
+  if (!hz) return `Buzzer ${k} silent`;
+  const n = Math.round(69 + 12 * Math.log2(hz / 440));           // number of half steps, La4 = 69
+  return `Buzzer ${k}: ${HALF_STEPS[n % 12]}${Math.floor(n / 12) - 1} ${hz.toFixed(1)} Hz`;
+}
+function showError(t) { if ($('error').textContent !== t) $('error').textContent = t; }
+function status(s) {
+  showError(s.error);
+  $('voices').textContent = s.voices.some(Boolean) ? s.voices.map((hz, k) => voiceText(k + 1, hz)).join(', ') : 'Both buzzers silent';
+  if (s.count != null && s.size) {
+    $('fill').style.width = 100 * s.count / s.size + '%';
+    $('mem').textContent = `${s.count} of ${s.size} events (one press or release each)${s.full ? ', memory full' : ''}`;
+  } else $('mem').textContent = 'recCount not found in the firmware';
+  mode = s.mode;
+  showSongs(s.songs);
+  picking = mode === 6 && s.game === 0;                    // the game waits for a song
+  $('stopsong').disabled = mode !== 8;
+  document.querySelectorAll('[data-song]').forEach(b => { b.disabled = mode === 2 || mode === 6 && !picking; });   // the firmware ignores them there
+  $('mode').textContent = `Mode: ${MODES[s.mode] ?? 'unknown'}${s.mode === 6 && s.game != null ? picking ? '. Choose a song: press its key or its button at the top' : `, ${s.score} points` : ''}${s.load > 0.95 ? '. This computer is too slow for real time' : ''}`;
+}
+
+// ---- connection
+function connect() {
+  ws = new WebSocket(`ws://${location.host}/ws`);
+  ws.binaryType = 'arraybuffer';
+  ws.onopen = () => showError('');
+  ws.onmessage = e => {
+    if (typeof e.data === 'string') return status(JSON.parse(e.data));
+    led = new Uint8Array(e.data, 0, LEDS + 1);
+    const pcm = new Int16Array(e.data, LEDS + 1), n = pcm.length / 2;    // samples of buzzer 1 and 2 in turn
+    wave.forEach((v, k) => {
+      v.copyWithin(0, n);
+      for (let i = 0; i < n; i++) v[v.length - n + i] = pcm[2 * i + k];
+    });
+    if (node) node.port.postMessage(pcm);
+    dirty = true;
+  };
+  ws.onclose = () => { showError('The simulator is not running. Start it again with: python3 run.py --instrument'); setTimeout(connect, 1000); };
+}
+
+// ---- 3D circuit
+let tab = '3d';
+function show(name) {                                      // '3d', 'keys' or 'build'
+  tab = name;
+  const build = name === 'build', keysOnly = name === 'keys';
+  $('stage').hidden = keysOnly;
+  document.querySelector('main').hidden = !keysOnly;
+  $('view').classList.toggle('building', build);
+  $('guide').hidden = !build;
+  for (const el of [$('songs'), document.querySelector('.bench'), $('wiring'), $('hint')]) el.hidden = build;
+  for (const t of ['3d', 'keys', 'build']) $('tab' + t).setAttribute('aria-pressed', t === name);
+  if (!keysOnly) view3d?.redraw();
+  if (build) showStep(); else view3d?.build(null);
+  if (name === '3d') view3d?.view('all');
+}
+const show3d = on => show(on ? '3d' : 'keys');
+
+// ---- Build tab: the steps come from instrument_layout.py, the picture shows what is placed so far
+let guide = [], pos = {s: 0, i: 0};                        // step and item; i = number of items: the step is complete
+const ticks = new Set();                                   // ticked lines of the lists
+try { const m = JSON.parse(localStorage.getItem('build')); pos = m.pos; m.ticks.forEach(t => ticks.add(t)); } catch {}
+const svg = (w, h, body) => `<svg viewBox="0 0 ${w} ${h}" role="img" font-family="system-ui, sans-serif" font-size="12" fill="#1d2629">${body}</svg>`;
+const FIGURES = {
+  led: svg(220, 132, `<path d="M88 52V26a22 22 0 0 1 44 0v26z" fill="#7fd98a" stroke="#2f7a3b"/><path d="M82 52h50v9H82z" fill="#7fd98a" stroke="#2f7a3b"/>
+    <path d="M100 61v66" stroke="#e0402f" stroke-width="4"/><path d="M121 61v42" stroke="#2a6fd6" stroke-width="4"/>
+    <text x="92" y="100" text-anchor="end" fill="#c2281b" font-weight="600">long = +</text><text x="129" y="100" fill="#1e62c8" font-weight="600">short = −</text><text x="138" y="60">flat side</text>`),
+  button: svg(220, 104, `<rect x="63" y="6" width="36" height="12" rx="3" fill="#b8bdbf"/><rect x="56" y="18" width="50" height="30" rx="2" fill="#24282a"/>
+    <path d="M69 48v24M93 48v24" stroke="#8b9498" stroke-width="4"/><g transform="translate(0 4)"><rect x="41" y="70" width="8" height="8" rx="1" fill="#fff" stroke="#1d2629"/><rect x="65" y="70" width="8" height="8" rx="1" stroke="#1d2629"/><rect x="77" y="70" width="8" height="8" rx="1" fill="#fff" stroke="#1d2629"/><rect x="89" y="70" width="8" height="8" rx="1" stroke="#1d2629"/><rect x="113" y="70" width="8" height="8" rx="1" fill="#fff" stroke="#1d2629"/></g>
+    <text x="81" y="99" text-anchor="middle">one hole stays free</text>`),
+  link: svg(220, 104, `<rect x="30" y="4" width="130" height="38" fill="#efede4" stroke="#a5b1b4"/><rect x="30" y="60" width="130" height="38" fill="#efede4" stroke="#a5b1b4"/>
+    ${[0, 1, 2, 3, 4].map(i => `<rect x="${46 + 22 * i}" y="28" width="8" height="8" fill="#fff" stroke="#1d2629"/><rect x="${46 + 22 * i}" y="66" width="8" height="8" fill="#fff" stroke="#1d2629"/>`).join('')}
+    <path d="M72 32v38" stroke="#d98a1d" stroke-width="5" stroke-linecap="round"/><text x="166" y="36">row f</text><text x="166" y="55">gap</text><text x="166" y="74">row e</text>`),
+  r1000: null, r220: null,
+};
+const bands = (...c) => svg(220, 34, `<path d="M4 17h212" stroke="#8b9498" stroke-width="3"/><rect x="50" y="4" width="120" height="26" rx="9" fill="#dcc397"/>${c.map((x, i) => `<rect x="${[66, 88, 108, 144][i]}" y="4" width="9" height="26" fill="${x}"/>`).join('')}`);
+FIGURES.r1000 = bands('#7a4a21', '#17181a', '#c8302a', '#c9a13b');
+FIGURES.r220 = bands('#c8302a', '#c8302a', '#7a4a21', '#c9a13b');
+const PAGES = {
+  led: '<h3>LEDs have a long and a short leg</h3>' + FIGURES.led,
+  button: '<h3>Buttons with two legs</h3>' + FIGURES.button + '<p>Hold a button over the breadboard: the legs should meet two holes with one free hole between them. Bend them a little if needed.</p>',
+  resistor: '<h3>Resistors</h3>1 kΩ' + FIGURES.r1000 + '220 Ω' + FIGURES.r220 + '<p>Resistors with 5 colour rings: 1 kΩ is brown, black, black, brown and 220 Ω is red, red, black, black.</p>',
+  breadboard: svg(330, 190, `<rect x="4" y="4" width="322" height="182" rx="5" fill="#efede4" stroke="#a5b1b4"/>
+    <path d="M22 20h134M174 20h134" stroke="#d4473e" stroke-width="7" stroke-linecap="round"/><path d="M22 34h134M174 34h134" stroke="#3b6fc4" stroke-width="7" stroke-linecap="round"/>
+    ${Array.from({length: 11}, (_, i) => `<path d="M${40 + 25 * i} 52v36M${40 + 25 * i} 106v36" stroke="${i === 3 ? '#3c9a4c' : '#b9b5a6'}" stroke-width="9" stroke-linecap="round"/>`).join('')}
+    <path d="M22 158h134M174 158h134" stroke="#d4473e" stroke-width="7" stroke-linecap="round"/><path d="M22 172h134M174 172h134" stroke="#3b6fc4" stroke-width="7" stroke-linecap="round"/>
+    <text x="10" y="57">j</text><text x="10" y="90">f</text><text x="10" y="111">e</text><text x="10" y="144">a</text>`) + '<p class="note">Each coloured bar is one connected piece of metal.</p>',
+};
+const el = (tag, text, cls) => { const e = document.createElement(tag); if (text) e.textContent = text; if (cls) e.className = cls; return e; };
+function keep() { try { localStorage.setItem('build', JSON.stringify({pos, ticks: [...ticks]})); } catch {} }
+function go(s, i) { pos = {s, i}; keep(); showStep(); $('page').scrollTop = 0; $('page').querySelector('.now')?.scrollIntoView({block: 'nearest'}); }
+function showStep() {
+  if (!guide.length || tab !== 'build') return;
+  pos.s = Math.max(0, Math.min(guide.length - 1, pos.s | 0));
+  const step = guide[pos.s], n = step.items.length, i = pos.i = Math.max(0, Math.min(n, pos.i | 0)), page = $('page');
+  $('step').value = pos.s;
+  const total = guide.reduce((a, s) => a + s.items.length + 1, 0), before = guide.slice(0, pos.s).reduce((a, s) => a + s.items.length + 1, 0);
+  $('done').style.width = 100 * (before + i) / (total - 1) + '%';
+  page.replaceChildren(...step.text.map(t => el('p', t)));
+  if (step.kit) page.append(...step.kit.map((t, k) => {
+    const l = el('label'), c = el('input'), id = `${step.title}/${k}`;
+    c.type = 'checkbox'; c.checked = ticks.has(id);
+    c.addEventListener('change', () => { c.checked ? ticks.add(id) : ticks.delete(id); keep(); });
+    l.append(c, el('span', t));
+    return l;
+  }));
+  for (const f of step.figures ?? []) page.insertAdjacentHTML('beforeend', PAGES[f]);
+  const list = el('ol');
+  step.items.forEach((x, k) => {
+    const li = el('li', '', k < i ? 'done' : k === i ? 'now' : ''), b = el('button', x.what);
+    b.addEventListener('click', () => go(pos.s, k));
+    li.append(b);
+    if (k === i) {
+      const more = el('div', '', 'more'), dl = el('dl', '', x.kind === 'led' ? 'plus' : '');
+      for (const [what, where] of x.ends) dl.append(el('dt', what), el('dd', where));
+      more.append(dl);
+      const over = x.kind === 'link' && x.what.includes('over the gap');
+      if (x.kind !== 'link' ? FIGURES[x.kind] : over) more.insertAdjacentHTML('beforeend', FIGURES[x.kind]);
+      if (x.note) more.append(el('p', x.note, 'note'));
+      li.append(more);
+    }
+    list.append(li);
+  });
+  if (n) page.append(list);
+  if (step.test && i === n) {
+    const box = el('div', '', 'test'), w = el('ul', '', 'wrong');
+    box.append(el('h3', n ? 'Test it now' : 'Finished'), el('p', step.test));
+    if (step.wrong.length) { w.append(...step.wrong.map(t => el('li', t))); box.append(el('b', 'If it does not work'), w); }
+    page.append(box);
+  }
+  $('prev').disabled = !pos.s && !i;
+  $('next').disabled = pos.s === guide.length - 1;
+  $('next').textContent = i < n ? 'Done, next' : step.test && n ? 'It works, next step' : 'Next step';
+  const done = [...guide.slice(0, pos.s).flatMap(s => s.items), ...step.items.slice(0, i)].map(x => x.id);
+  view3d?.build({done, now: step.items[i]?.id ?? null, labels: step.items[i]?.ends.map(e => e[2]) ?? [], focus: step.items.map(x => x.id)});
+}
+function forward() {
+  if (pos.i < guide[pos.s].items.length && (pos.i + 1 < guide[pos.s].items.length || guide[pos.s].test)) go(pos.s, pos.i + 1);
+  else if (pos.s < guide.length - 1) go(pos.s + 1, 0);
+}
+function backward() {
+  if (pos.i) go(pos.s, pos.i - 1);
+  else if (pos.s) { const s = guide[pos.s - 1]; go(pos.s - 1, s.test ? s.items.length : Math.max(0, s.items.length - 1)); }
+}
+$('next').addEventListener('click', forward);
+$('prev').addEventListener('click', backward);
+$('step').addEventListener('change', () => { go(+$('step').value, 0); $('step').blur(); });
+addEventListener('keydown', e => {
+  if (tab !== 'build' || e.metaKey || e.ctrlKey || e.altKey || e.target.matches('select, input')) return;
+  if (e.key === 'ArrowRight') forward(); else if (e.key === 'ArrowLeft') backward(); else return;
+  e.preventDefault();
+});
+function startGuide({data}) {
+  guide = data.guide;
+  $('step').replaceChildren(...guide.map((s, i) => new Option(`${i + 1} of ${guide.length}: ${s.title}`, i)));
+  showStep();
+}
+$('tabbuild').addEventListener('click', e => { show('build'); e.target.blur(); });
+$('tab3d').addEventListener('click', e => { show3d(true); e.target.blur(); });
+$('tabkeys').addEventListener('click', e => { show3d(false); e.target.blur(); });
+document.querySelectorAll('[data-view]').forEach(b => b.addEventListener('click', () => { view3d?.view(b.dataset.view); b.blur(); }));
+function wiringList({data}) {
+  $('wirelist').replaceChildren(...data.wires.map(w => {
+    const row = document.createElement('tr');
+    row.dataset.id = w.id;
+    row.innerHTML = '<td><span class="swatch"></span></td><td></td><td></td><td></td>';
+    row.querySelector('.swatch').style.background = w.color;
+    [w.where[0], w.where[1], w.name].forEach((t, i) => { row.children[i + 1].textContent = t; });
+    row.addEventListener('click', () => { show3d(true); view3d.select(w.id); $('stage').scrollIntoView({behavior: 'smooth', block: 'nearest'}); });
+    return row;
+  }));
+  const count = f => data.parts.filter(f).length, some = (n, what) => `${n} ${what}${n > 1 ? 's' : ''}`, ohms = {};
+  for (const p of data.parts) if (p.ohms) ohms[p.ohms] = (ohms[p.ohms] ?? 0) + 1;
+  $('partlist').textContent = 'Parts: ' + ['1 MSP-EXP430G2ET LaunchPad', '2 breadboards with 830 holes',
+    `${count(p => p.type === 'key' || p.type === 'button')} push buttons with two legs (6 x 6 mm)`, `${count(p => p.type === 'led')} LEDs 5 mm`,
+    ...Object.entries(ohms).sort(([, a], [, b]) => b - a).map(([r, n]) => `${some(n, 'resistor')} ${r === '1000' ? '1 kΩ' : r + ' Ω'}`),
+    `${count(p => p.type === 'buzzer')} passive buzzers`, `${data.wires.length} wires`].join(', ') + `. ${data.jumpers} Click a row to see the wire in 3D.`;
+}
+
+async function start3d() {
+  try {
+    const {create3D} = await import('/instrument3d.js');
+    view3d = await create3D($('scene'), {
+      pointer: pointerKey,
+      button(name, down) { if (down) startSound(); press(name, down); },
+      reset() { send({t: 'rst'}); },
+      keyName,
+      buttonKey: name => Object.entries(BUTTONS).find(([, n]) => n === name)[0].slice(5),
+      info(text) { if ($('info').textContent !== text) $('info').textContent = text; },
+      selected(id) { document.querySelectorAll('#wirelist tr').forEach(r => r.classList.toggle('on', r.dataset.id === id)); },
+    });
+    $('scene').querySelector('.loading').remove();
+    wiringList(view3d);
+    startGuide(view3d);
+    dirty = true;
+  } catch (err) {
+    console.error(err);
+    show3d(false);
+    $('tab3d').disabled = $('tabbuild').disabled = true;
+    $('hint').textContent = 'The 3D view could not start in this browser (' + err.message + '). ' + $('hint').textContent;
+  }
+}
+connect();
+start3d();
+</script>
+</body>
+</html>
